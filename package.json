@@ -1,0 +1,13 @@
+{
+  "name": "sales-tracker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "run": "node track.mjs run",
+    "report": "node track.mjs report",
+    "deals": "node track.mjs deals",
+    "test": "node --disable-warning=ExperimentalWarning test/run.mjs",
+    "install-scheduler": "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pratham.sales-tracker.plist",
+    "uninstall-scheduler": "launchctl bootout gui/$(id -u)/com.pratham.sales-tracker"
+  }
+}

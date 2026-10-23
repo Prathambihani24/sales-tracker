@@ -1,0 +1,6 @@
+Deal Name,Account Name,Pipeline Stage,Amount,Owner,Source
+Northwind Traders,Acme,Qualified,48000,Riya,referral
+Globex,Globex,Negotiation,92000,Sam,cold-outbound
+Initech,Initech,Closed Won,31000,Riya,webinar
+Umbrella,Umbrella,Closed Lost,15000,Sam,referral
+Hooli,Hooli,Proposal,67500,Dev,inbound
