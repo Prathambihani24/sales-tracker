@@ -1,4 +1,4 @@
-Sales report — last 30 days (generated 2026-10-23T13:34:56.205Z)
+Sales report — last 30 days (generated 2026-10-23T13:36:11.379Z)
 
 Open pipeline: $235,500 across 3 deals
 Won: $126,000 (2 deals) | Lost: $15,000 (1 deals) | Win rate: 67%
