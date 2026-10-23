@@ -1,23 +1,12 @@
-Sales report — last 30 days (generated 2026-10-23T13:36:11.379Z)
+Sales report — last 30 days (generated 2026-10-23T13:37:43.900Z)
 
-Open pipeline: $235,500 across 3 deals
-Won: $126,000 (2 deals) | Lost: $15,000 (1 deals) | Win rate: 67%
-Average won deal: $63,000
+Open pipeline: $0 across 0 deals
+Won: $0 (0 deals) | Lost: $0 (0 deals)
 
 Stage breakdown:
-  lead           1 deals      $120,000
-  qualified      1 deals       $48,000
-  negotiation    1 deals       $67,500
 
 Reps:
-  Sam              won     $95,000  open          $0  (1 won)
-  Riya             won     $31,000  open    $168,000  (1 won)
-  Dev              won          $0  open     $67,500  (0 won)
 
 Lead sources:
-  referral             2 leads, 0 won
-  inbound              2 leads, 0 won
-  webinar              1 leads, 1 won
-  cold-outbound        1 leads, 1 won
 
 No stale deals (all touched in 30 days).

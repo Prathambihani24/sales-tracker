@@ -1,0 +1,8 @@
+data/
+logs/
+inbox/*
+processed/*
+reports/*
+!inbox/.gitkeep
+node_modules/
+.DS_Store
