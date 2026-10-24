@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline — Sales Tracking</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%234f46e5'/><path d='M8 21l5-6 4 3 6-8' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#deals">Skip to deals</a>
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M8 21l5-6 4 3 6-8"/></svg>
+    <div>
+      <h1>Pipeline</h1>
+      <p class="sub" id="status-line" aria-live="polite">connecting…</p>
+    </div>
+  </div>
+  <div class="controls">
+    <div class="search">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L17 17"/></svg>
+      <input id="search" type="search" placeholder="Search company, contact, id…" aria-label="Search deals" autocomplete="off">
+      <kbd>/</kbd>
+    </div>
+    <div class="segmented" role="group" aria-label="Time window">
+      <button data-days="30">30d</button>
+      <button data-days="60">60d</button>
+      <button data-days="90" class="is-on">90d</button>
+      <button data-days="180">6m</button>
+      <button data-days="365">1y</button>
+    </div>
+    <button class="btn" id="btn-refresh" title="Refresh (r)">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-2-4.5M16 4v4h-4"/></svg><span>Refresh</span>
+    </button>
+    <button class="btn primary" id="btn-add" title="Add deal (n)"><span>＋</span><span>Add deal</span></button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" aria-label="Filters and alerts">
+    <section class="panel">
+      <h2>Filters</h2>
+      <label class="field"><span>Rep</span><select id="f-owner"><option value="">All reps</option></select></label>
+      <label class="field"><span>Source</span><select id="f-source"><option value="">All sources</option></select></label>
+      <label class="field"><span>Stage</span><select id="f-stage"><option value="">All stages</option></select></label>
+      <button class="btn ghost small" id="btn-clear">Clear filters</button>
+    </section>
+    <section class="panel alerts">
+      <h2>Needs attention <span class="badge" id="alert-count">0</span></h2>
+      <ul id="alert-list" class="list"></ul>
+    </section>
+    <section class="panel">
+      <h2>Auto-tracker</h2>
+      <p class="hint">Drop a CRM export in <code>inbox/</code> — launchd ingests it and this page follows.</p>
+      <button class="btn ghost small" id="btn-ingest">Run ingest now</button>
+      <p class="hint" id="ingest-out"></p>
+    </section>
+  </aside>
+
+  <main class="content">
+    <section class="kpis" id="kpis" aria-label="Key metrics"></section>
+
+    <section class="grid">
+      <article class="card span-8">
+        <header class="card-head">
+          <div><h2>Revenue &amp; pipeline velocity</h2><p class="muted" id="trend-sub">Closed-won value, losses and new deals per month</p></div>
+          <div class="legend" id="trend-legend"></div>
+        </header>
+        <div class="chart" id="chart-trend"></div>
+      </article>
+
+      <article class="card span-4">
+        <header class="card-head"><div><h2>Conversion funnel</h2><p class="muted">Deals that reached each stage</p></div></header>
+        <div class="chart" id="chart-funnel"></div>
+      </article>
+
+      <article class="card span-4">
+        <header class="card-head"><div><h2>Pipeline by stage</h2><p class="muted">Open value &amp; weighted forecast</p></div></header>
+        <div class="chart" id="chart-stages"></div>
+      </article>
+
+      <article class="card span-4">
+        <header class="card-head"><div><h2>Deal aging</h2><p class="muted">Days since last activity</p></div></header>
+        <div class="chart" id="chart-aging"></div>
+      </article>
+
+      <article class="card span-4">
+        <header class="card-head"><div><h2>Source performance</h2><p class="muted">Won value by lead source</p></div></header>
+        <div class="chart" id="chart-sources"></div>
+      </article>
+
+      <article class="card span-12">
+        <header class="card-head">
+          <div><h2>Rep leaderboard</h2><p class="muted">Attainment against team median</p></div>
+          <button class="btn tiny ghost" id="btn-toggle-reps" aria-expanded="true">Hide</button>
+        </header>
+        <div class="chart" id="chart-reps"></div>
+      </article>
+
+      <article class="card span-12" id="deals">
+        <header class="card-head">
+          <div><h2>Deals <span class="muted" id="deal-count"></span></h2><p class="muted">Click a row for the activity timeline</p></div>
+          <div class="hint">Sorted by open value first · click headers to sort</div>
+        </header>
+        <div class="table-wrap">
+          <table class="deals">
+            <thead><tr id="deal-head"></tr></thead>
+            <tbody id="deal-body"></tbody>
+          </table>
+          <p class="empty" id="deals-empty" hidden>No deals match these filters.</p>
+        </div>
+      </article>
+    </section>
+  </main>
+</div>
+
+<div class="drawer" id="drawer" hidden role="dialog" aria-modal="false" aria-labelledby="drawer-title">
+  <header><h2 id="drawer-title">Deal</h2><button class="btn tiny ghost" id="drawer-close" aria-label="Close">✕</button></header>
+  <div class="drawer-body" id="drawer-body"></div>
+</div>
+
+<div class="modal" id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <form id="deal-form">
+    <h2 id="modal-title">Add deal</h2>
+    <label><span>Company *</span><input name="company" required autocomplete="off"></label>
+    <div class="row">
+      <label><span>Contact</span><input name="contact" autocomplete="off"></label>
+      <label><span>Rep</span><input name="owner" autocomplete="off" list="owner-list"><datalist id="owner-list"></datalist></label>
+    </div>
+    <div class="row">
+      <label><span>Stage</span><select name="stage"><option value="lead">Lead</option><option value="qualified">Qualified</option><option value="proposal">Proposal</option><option value="negotiation">Negotiation</option><option value="won">Won</option><option value="lost">Lost</option></select></label>
+      <label><span>Amount (USD)</span><input name="amount" type="number" min="0" step="1000" value="25000"></label>
+    </div>
+    <label><span>Source</span><input name="source" autocomplete="off"></label>
+    <menu><button type="button" class="btn ghost" id="modal-cancel">Cancel</button><button type="submit" class="btn primary">Save deal</button></menu>
+  </form>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
