@@ -1,13 +1,9 @@
 {
-  "name": "sales-tracker",
+  "name": "unque-sales-tracker-ui",
   "private": true,
+  "version": "1.0.0",
   "type": "module",
-  "scripts": {
-    "run": "node track.mjs run",
-    "report": "node track.mjs report",
-    "deals": "node track.mjs deals",
-    "test": "node --disable-warning=ExperimentalWarning test/run.mjs",
-    "install-scheduler": "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pratham.sales-tracker.plist",
-    "uninstall-scheduler": "launchctl bootout gui/$(id -u)/com.pratham.sales-tracker"
-  }
+  "scripts": { "dev": "vite --host 0.0.0.0", "build": "vite build", "preview": "vite preview --host 0.0.0.0" },
+  "dependencies": { "react": "^19.1.0", "react-dom": "^19.1.0", "lucide-react": "^0.468.0", "recharts": "^2.15.0" },
+  "devDependencies": { "vite": "^6.3.0" }
 }

@@ -1,0 +1,8 @@
+import React, { useMemo, useState } from 'react';
+import { LayoutDashboard, UsersRound, Store, MapPin, CalendarCheck, Target, ChartNoAxesCombined, Settings2, Search, Bell, ChevronDown, ChevronRight, Plus, Download, ArrowUpRight, ArrowDownRight, ArrowRight, Menu, X, Clock3, Check, CircleCheck, Play, Square, Phone, Mail, MapPinned, SlidersHorizontal, Filter, MoreHorizontal, LogOut, Sparkles, CalendarDays, FileText, Compass, BriefcaseBusiness, ListTodo, Pencil, UserPlus, TrendingUp, AlertCircle, Building2 } from 'lucide-react';
+import { ResponsiveContainer, AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, BarChart, Bar, PieChart, Pie, Cell } from 'recharts';
+
+const initialSalons = [
+ {id:1,name:'Aura Hair Studio',owner:'Neha Kapoor',city:'Pune',area:'Koregaon Park',phone:'+91 98220 43120',chairs:8,software:'Salonist',stage:'Trial',assigned:'Aarav Shah',last:'Today',next:'30 Oct 2026',note:'Trial onboarding scheduled. Owner interested in inventory features.',initials:'AH',tone:'violet'},
+ {id:2,name:'The Gloss Lounge',owner:'Riya Mehta',city:'Pune',area:'Baner',phone:'+91 98230 55122',chairs:12,software:'Manual',stage:'Demo',assigned:'Aarav Shah',last:'Today',next:'31 Oct 2026',note:'Requested product demo for front desk staff.',initials:'GL',tone:'peach'},
+ {id:3,name:'Blush & Bloom',owner:'Ananya Rao',city:'Mumbai',area:'Bandra West',phone:'+91 98700 24187',chairs:6,software:'Fresha',stage:'Discovery',assigned:'Meera Iyer',last:'Yesterday',next:'01 Nov 2026',note:'Explori¶»§q«^
