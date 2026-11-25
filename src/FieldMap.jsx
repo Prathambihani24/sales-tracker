@@ -78,8 +78,12 @@ export default function FieldMap({ visits, paths = emptyPaths, onSelect }) {
   useEffect(() => {
     if (!engine || error || !coordinates.length) return;
     const { map, maps, markers } = engine;
-    const pins = points.map((visit, index) => {
-      const badge = new markers.PinElement({ glyphText: String(index + 1), background: '#087562', borderColor: '#064d40', glyphColor: '#fff' });
+    let visitNumber = 0;
+    const pins = points.map(visit => {
+      const badge = new markers.PinElement({
+        glyphText: visit.planned ? '+' : String(++visitNumber), background: visit.planned ? '#087562' : '#153d39',
+        borderColor: '#064d40', glyphColor: '#fff',
+      });
       const pin = new markers.AdvancedMarkerElement({
         map, position: visit.point, title: visit.name, gmpClickable: true,
       });

@@ -37,6 +37,16 @@
 .field-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .field-detail { display: grid; gap: 7px; margin-top: 12px; }
 .field-destination { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.field-console { background: #fff; border: 1px solid var(--field-line); border-radius: 12px; overflow: hidden; }
+.field-console-header { padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.field-console-header small { color: var(--field-muted); font-weight: 700; }
+.field-console-header h1 { font-size: clamp(23px, 3vw, 32px); }
+.field-console .field-map { border-radius: 0; border-left: 0; border-right: 0; min-height: clamp(260px, 43vh, 475px); }
+.field-console-controls { padding: 14px 18px; display: grid; gap: 12px; }
+.field-console-status strong { font-size: 16px; }
+.field-history-date { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 18px 12px; }
+.field-history-date input { font-size: 16px; padding: 7px; border-radius: 6px; min-height: 42px; border: 1px solid var(--field-line); }
+.field-proof { max-width: min(100%, 360px); max-height: 300px; object-fit: contain; border-radius: 6px; }
 .field-assignment { max-width: 220px; }
 .field-work fieldset { padding: 12px; border: 1px solid var(--field-line); border-radius: 8px; min-width: 0; display: grid; gap: 8px; }
 .field-check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
@@ -48,4 +58,7 @@
   .field-metrics strong { font-size: 20px; }
   .field-layout { grid-template-columns: 1fr; }
   .field-map { min-height: 270px; }
+  .field-console-header { padding: 12px; }
+  .field-console-controls { padding: 12px; }
+  .field-console-controls .field-actions .primary { flex: 1 0 100%; }
 }

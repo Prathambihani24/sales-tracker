@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
-import { CalendarDays, Clock3, LocateFixed, MapPin, Navigation, Plus } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarDays, Clock3, LocateFixed, MapPin, Navigation } from 'lucide-react';
 import FieldMap from './FieldMap.jsx';
 import { captureLocation, fieldDate, fieldTime, googleDirectionsUrl, googleLocationUrl, icpCategory, salonKey, visitOutcomes, visitStats } from './field-data.js';
 import { activeBreak, formatDistance, formatDuration, shiftAction, shiftsOnDate, shiftSummary } from './shift-route.js';
+import { deleteVisitPhoto, readVisitPhoto, saveVisitPhoto } from './visit-photo.js';
 import './field.css';
 
 const followupOutcomes = ['Owner unavailable', 'Spoke to owner', 'Demo booked'];
@@ -14,6 +15,30 @@ function Metrics({ items }) {
   </div>;
 }
 
+function VisitProof({ id }) {
+  const [src, setSrc] = useState(null);
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let url;
+    readVisitPhoto(id).then(blob => {
+      if (!active) return;
+      if (!blob) setUnavailable(true);
+      else {
+        url = URL.createObjectURL(blob);
+        setSrc(url);
+      }
+    }).catch(() => { if (active) setUnavailable(true); });
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id]);
+  if (unavailable) return <p className="field-muted">Photo proof is unavailable in this browser.</p>;
+  return src ? <img className="field-proof" src={src} alt="Photo attached to the salon visit"/>
+    : <p className="field-muted">Loading photo…</p>;
+}
+
 export function SalesField({ rep, today, now, field, salons, saveField, navigate, gpsStatus, isHome }) {
   const [selectedSalon, setSelectedSalon] = useState('');
   const [busy, setBusy] = useState(false);
@@ -21,8 +46,14 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
   const [outcome, setOutcome] = useState('');
   const [profileOpen, setProfileOpen] = useState(false);
   const [recordRoute, setRecordRoute] = useState(false);
-  const [showStopsMap, setShowStopsMap] = useState(false);
-  const [selectedStop, setSelectedStop] = useState('');
+  const [showCheckIn, setShowCheckIn] = useState(false);
+  const [endRequestedAt, setEndRequestedAt] = useState('');
+  const [historyDate, setHistoryDate] = useState('');
+  const [selectedPin, setSelectedPin] = useState('');
+  const checkInHeading = useRef(null);
+  const wrapUpHeading = useRef(null);
+  const visitAction = useRef(null);
+  const returnToMap = useRef(false);
   const repShifts = field.shifts.filter(entry => entry.rep === rep);
   const shift = repShifts.find(entry => !entry.out);
   const todayShifts = shiftsOnDate(repShifts, today, now);
@@ -36,14 +67,38 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
   const selectedDestination = assigned.find(salon => String(salon.id) === selectedSalon);
   const destinations = assigned.filter(salon =>
     !visitsToday.some(visit => visit.salonId === String(salon.id)));
-  const destinationsWithPins = destinations.flatMap(salon => {
-    const checkIn = field.visits.findLast(visit => visit.salonId === String(salon.id) && visit.point);
-    return checkIn ? [{ id: String(salon.id), name: salon.name, point: checkIn.point }] : [];
-  });
-  const mapStop = destinations.find(salon => String(salon.id) === selectedStop);
+  const viewDate = historyDate || today;
+  const daily = historyDate ? shiftSummary(repShifts, viewDate, now) : summary;
+  const mapPaths = useMemo(() => shiftSummary(
+    field.shifts.filter(entry => entry.rep === rep), viewDate, Date.now(),
+  ).paths, [field.shifts, rep, viewDate]);
+  const mapVisits = useMemo(() => field.visits.filter(visit =>
+    visit.rep === rep && fieldDate(visit.start) === viewDate,
+  ).sort((a, b) => a.start.localeCompare(b.start)), [field.visits, rep, viewDate]);
+  const mapPins = useMemo(() => {
+    if (historyDate) return mapVisits;
+    const visited = new Set(mapVisits.map(visit => visit.salonId));
+    const pending = salons.filter(salon => salon.assigned === rep && !visited.has(String(salon.id)))
+      .flatMap(salon => {
+        const checkIn = field.visits.findLast(visit => visit.salonId === String(salon.id) && visit.point);
+        return checkIn ? [{ id: 'stop-' + salon.id, name: salon.name, point: checkIn.point, planned: true }] : [];
+      });
+    return [...mapVisits, ...pending];
+  }, [historyDate, mapVisits, salons, field.visits, rep]);
+  const mapStop = assigned.find(salon => 'stop-' + salon.id === selectedPin);
+  const mapVisit = mapVisits.find(visit => visit.id === selectedPin);
   const due = Object.entries(field.followups).filter(([id, visit]) =>
     assigned.some(salon => String(salon.id) === id) && visit.nextDate <= today,
   );
+  useEffect(() => {
+    if (showCheckIn && !onBreak) checkInHeading.current?.focus();
+    if (endRequestedAt) wrapUpHeading.current?.focus();
+  }, [showCheckIn, onBreak, endRequestedAt]);
+  useEffect(() => {
+    if (busy || !returnToMap.current) return;
+    returnToMap.current = false;
+    visitAction.current?.focus();
+  }, [busy]);
 
   function changeShift(action) {
     setError('');
@@ -52,9 +107,29 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
       return;
     }
     const now = new Date().toISOString();
-    saveField(previous => shiftAction(previous, rep, action, now));
+    return saveField(previous => shiftAction(previous, rep, action, now));
   }
-  const toggleShift = () => changeShift(shift ? 'out' : recordRoute ? 'in-with-gps' : 'in');
+  function toggleShift() {
+    if (shift) {
+      if (activeVisit) return changeShift('out');
+      if (window.confirm('Clock out and save this shift to Track History?')) {
+        if (changeShift('out') && !isHome) {
+          setShowCheckIn(false);
+          setHistoryDate(today);
+        }
+      }
+      return;
+    }
+    if (changeShift(recordRoute ? 'in-with-gps' : 'in')) {
+      setHistoryDate('');
+      if (isHome) navigate('My Visits');
+    }
+  }
+  function openCheckIn(salon) {
+    setError('');
+    setSelectedSalon(salon ? String(salon.id) : '');
+    setShowCheckIn(true);
+  }
 
   async function startVisit(event) {
     event.preventDefault();
@@ -96,6 +171,8 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
         setSelectedSalon('');
         setOutcome('');
         setProfileOpen(false);
+        setShowCheckIn(false);
+        returnToMap.current = true;
       }
     } catch {
       setError('Location capture failed. Try again or turn off location capture.');
@@ -104,9 +181,9 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
     }
   }
 
-  function finishVisit(event) {
+  async function finishVisit(event) {
     event.preventDefault();
-    if (!activeVisit || !visitOutcomes.includes(outcome)) return;
+    if (busy || !activeVisit || !endRequestedAt || !visitOutcomes.includes(outcome)) return;
     const data = new FormData(event.currentTarget);
     const nextDate = String(data.get('nextDate') || '');
     const nextAction = String(data.get('nextAction') || '').trim();
@@ -120,27 +197,45 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
       reviews: Number(data.get('reviews')),
       software: String(data.get('software') || ''),
     } : null;
-    const end = new Date().toISOString();
+    const file = data.get('proof');
+    const photoId = file?.size ? crypto.randomUUID() : '';
     const result = {
-      ...activeVisit, end, outcome,
+      ...activeVisit, end: endRequestedAt, outcome, photoId,
+      contact: String(data.get('contact') || '').trim(),
       note: String(data.get('note') || '').trim(), nextDate, nextAction,
     };
-    if (saveField(previous => {
-      if (!previous.visits.some(visit => visit.id === activeVisit.id && !visit.end)) return previous;
-      return {
-        ...previous,
-        visits: previous.visits.map(visit => visit.id === result.id ? result : visit),
-        profiles: profile ? { ...previous.profiles, [result.salonId]: profile } : previous.profiles,
-        followups: nextDate ? { ...previous.followups, [result.salonId]: result } : previous.followups,
-      };
-    })) {
+    setBusy(true);
+    try {
+      if (photoId) await saveVisitPhoto(photoId, file);
+      const saved = saveField(previous => {
+        if (!previous.visits.some(visit => visit.id === activeVisit.id && !visit.end)) return previous;
+        return {
+          ...previous,
+          visits: previous.visits.map(visit => visit.id === result.id ? result : visit),
+          profiles: profile ? { ...previous.profiles, [result.salonId]: profile } : previous.profiles,
+          followups: nextDate ? { ...previous.followups, [result.salonId]: result } : previous.followups,
+        };
+      });
+      if (!saved) {
+        if (photoId) await deleteVisitPhoto(photoId).catch(() => {});
+        return;
+      }
       setError('');
       setOutcome('');
       setProfileOpen(false);
+      setEndRequestedAt('');
+      setSelectedPin(result.id);
+      returnToMap.current = true;
+    } catch (error) {
+      setError(error.message || 'The visit could not be saved. Try again.');
+    } finally {
+      setBusy(false);
     }
   }
 
   const existingProfile = field.profiles[activeVisit?.salonId] || emptyProfile;
+  const visitSalon = salons.find(salon => String(salon.id) === activeVisit?.salonId);
+  const previousContact = field.visits.findLast(visit => visit.salonId === activeVisit?.salonId && visit.contact)?.contact;
   return <section className="field-work" aria-label="Your field work">
     {isHome && <div className="field-hero">
       <div><small>UNQUE FIELD SALES</small><h1>{onBreak ? 'On break' : shift ? 'On duty' : lastShift ? 'Clocked out' : 'Ready to start?'}</h1>
@@ -149,48 +244,74 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
         <Clock3 size={17}/> {shift ? 'Clock out' : 'Clock in'}
       </button>
     </div>}
-    {!isHome && <div className="field-actions">
-      <button className="btn secondary" type="button" onClick={toggleShift} disabled={busy}>
-        <Clock3 size={17}/> {shift ? 'Clock out' : 'Clock in'}
-      </button>
-      <span className="field-muted">{onBreak ? 'Break started ' + fieldTime(onBreak.start) : shift ? 'On duty since ' + fieldTime(shift.in) : 'Clock in to start a visit.'}</span>
-    </div>}
-    {!shift && <label className="field-check">
+    {!isHome && <section className="field-console" aria-label="Map and shift controls">
+      <header className="field-console-header">
+        <div><small>UNQUE FIELD SALES</small><h1>{historyDate ? 'Track history' : 'Field map'}</h1></div>
+        <button className="btn secondary" type="button" onClick={() => {
+          setHistoryDate(historyDate ? '' : today);
+          setSelectedPin('');
+        }} disabled={busy || Boolean(endRequestedAt) || showCheckIn}>
+          <CalendarDays size={17}/> {historyDate ? 'Back to field map' : 'Track history'}
+        </button>
+      </header>
+      {historyDate && <label className="field-history-date">Activity date
+        <input type="date" value={historyDate} max={today} onChange={event => {
+          if (event.target.value) setHistoryDate(event.target.value);
+          setSelectedPin('');
+        }}/>
+      </label>}
+      <FieldMap visits={mapPins} paths={mapPaths} onSelect={setSelectedPin}/>
+      <div className="field-console-controls">
+        <Metrics items={[[ 'Recorded distance', formatDistance(daily) ], [ 'Work time', formatDuration(daily.workMs) ], [ 'Break time', formatDuration(daily.breakMs) ]]}/>
+        {!historyDate && <>
+          <div className="field-console-status">
+            <strong>{activeVisit ? 'At ' + activeVisit.name : onBreak ? 'On break' : shift ? 'On duty' : 'Clocked out'}</strong>
+            {shift && <p className="field-muted" role="status">{gpsStatus}</p>}
+          </div>
+          {mapStop && <p className="field-muted">{mapStop.name} · <a className="field-link" href={googleDirectionsUrl(mapStop)} target="_blank" rel="noreferrer">Directions</a></p>}
+          <div className="field-actions">
+            {activeVisit ? <button ref={visitAction} className="btn primary" type="button" disabled={busy || Boolean(endRequestedAt)} onClick={() => {
+              setError('');
+              setEndRequestedAt(new Date().toISOString());
+            }}>End visit</button>
+              : shift && !onBreak && <button ref={visitAction} className="btn primary" type="button" disabled={busy || showCheckIn} onClick={() => openCheckIn(mapStop)}>
+                <LocateFixed size={16}/> Mark visit
+              </button>}
+            {shift && !activeVisit && <button className="btn secondary" type="button" disabled={busy}
+              onClick={() => changeShift(onBreak ? 'break-end' : 'break-start')}>{onBreak ? 'End break' : 'Start break'}</button>}
+            <button className="btn secondary" type="button" onClick={toggleShift} disabled={busy}>
+              <Clock3 size={16}/> {shift ? 'Clock out' : 'Clock in'}
+            </button>
+          </div>
+          {shift && !onBreak && <p className="field-muted">Numbered pins are recorded visits. Green pins marked + are assigned stops with a prior check-in.</p>}
+        </>}
+      </div>
+    </section>}
+    {!historyDate && !shift && <label className="field-check">
       <input type="checkbox" checked={recordRoute} onChange={event => setRecordRoute(event.target.checked)}/>
       Record my work route during this shift. GPS pauses during breaks and when this page is hidden.
     </label>}
-    {shift && <div className="field-actions">
+    {isHome && shift && <div className="field-actions">
       <button className="btn secondary" type="button" disabled={busy} onClick={() => changeShift(onBreak ? 'break-end' : 'break-start')}>
         {onBreak ? 'End break' : 'Start break'}
       </button>
       <span className="field-muted" role="status">{gpsStatus}</span>
     </div>}
-    <Metrics items={[[ 'Work time', formatDuration(summary.workMs) ], [ 'Break time', formatDuration(summary.breakMs) ], [ 'Recorded distance', formatDistance(summary) ]]}/>
+    {isHome && <Metrics items={[[ 'Work time', formatDuration(summary.workMs) ], [ 'Break time', formatDuration(summary.breakMs) ], [ 'Recorded distance', formatDistance(summary) ]]}/>}
     <p className="field-muted">Pilot demo · Records stay in this browser. Use test data.</p>
-    {error && <p role="alert">{error}</p>}
+    {error && !endRequestedAt && !showCheckIn && <p role="alert">{error}</p>}
     {isHome && <Metrics items={[[ 'Salons visited today', stats.stops ], [ 'Owner conversations', stats.conversations ], [ 'Demos booked', stats.demos ]]}/>}
     {isHome && <div className="field-actions">
-      <button className="btn primary" onClick={() => navigate('My Visits')}><MapPin size={17}/> {activeVisit ? 'Resume active visit' : 'Log salon visit'}</button>
+      <button className="btn primary" onClick={() => navigate('My Visits')}><MapPin size={17}/> Open field map</button>
       <button className="btn secondary" onClick={() => navigate('Follow-ups')}><CalendarDays size={17}/> Follow-ups</button>
     </div>}
-    {isHome && <section className="field-surface">
+    {!historyDate && !showCheckIn && !activeVisit && <section className="field-surface">
       <h2>Assigned salon stops</h2>
-      {destinations.length > 0 && <div className="field-detail">
-        <div><button type="button" className="btn secondary" aria-expanded={showStopsMap} onClick={() => setShowStopsMap(open => !open)}>
-          <MapPin size={16}/> {showStopsMap ? 'Hide map' : 'Show stops on map'}
-        </button></div>
-        {showStopsMap && <>
-          <FieldMap visits={destinationsWithPins} onSelect={setSelectedStop}/>
-          <p className="field-muted">Pins use previous check-in locations. Directions are available for every assigned stop.</p>
-          {mapStop && <a className="field-link" href={googleDirectionsUrl(mapStop)} target="_blank" rel="noreferrer">
-            Directions to {mapStop.name}
-          </a>}
-        </>}
-      </div>}
       {destinations.length ? <ul className="field-timeline">{destinations.map(salon =>
         <li className="field-stop field-destination" key={salon.id}>
           <div><strong>{salon.name}</strong><div className="field-muted">{[salon.area, salon.city].filter(Boolean).join(', ')}</div></div>
-          <a className="field-link" href={googleDirectionsUrl(salon)} target="_blank" rel="noreferrer">Directions</a>
+          <div className="field-actions"><a className="field-link" href={googleDirectionsUrl(salon)} target="_blank" rel="noreferrer">Directions</a>
+            {!isHome && shift && !onBreak && <button className="btn secondary" type="button" onClick={() => openCheckIn(salon)}>Mark visit</button>}</div>
         </li>)}</ul> : <p className="field-muted">No assigned stops left for today.</p>}
     </section>}
     {isHome && due.length > 0 && <section className="field-surface">
@@ -198,9 +319,9 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
       <ul className="field-timeline">{due.map(([id, visit]) =>
         <li key={id}>{visit.name} · {visit.nextAction} · {visit.nextDate}</li>)}</ul>
     </section>}
-    {!isHome && onBreak && <p className="field-muted">End your break to start a salon visit.</p>}
-    {!isHome && shift && !onBreak && !activeVisit && <section className="field-surface">
-      <h2>Check in at a salon</h2>
+    {!isHome && !historyDate && onBreak && <p className="field-muted">End your break to start a salon visit.</p>}
+    {!isHome && !historyDate && showCheckIn && shift && !onBreak && !activeVisit && <section className="field-surface">
+      <h2 tabIndex={-1} ref={checkInHeading}>Check in at a salon</h2>
       <form className="form" onSubmit={startVisit}><fieldset disabled={busy}>
         <label>Salon<select required value={selectedSalon} onChange={event => setSelectedSalon(event.target.value)}>
           <option value="">Choose a salon</option>
@@ -217,16 +338,22 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
             <label>Neighbourhood<input name="area" maxLength={70}/></label>
           </div>
         </>}
-        <div className="field-check"><input id="field-gps" name="withLocation" type="checkbox"/>
+        <div className="field-check"><input id="field-gps" name="withLocation" type="checkbox" defaultChecked={Boolean(shift.gps)}/>
           <label htmlFor="field-gps">Capture my location for this check-in</label></div>
-        <button className="btn primary" type="submit"><LocateFixed size={16}/> {busy ? 'Checking location…' : 'Start visit'}</button>
+        {error && <p role="alert">{error}</p>}
+        <div className="field-actions">
+          <button className="btn primary" type="submit"><LocateFixed size={16}/> {busy ? 'Checking location…' : 'Start visit'}</button>
+          <button className="btn secondary" type="button" onClick={() => setShowCheckIn(false)}>Cancel</button>
+        </div>
       </fieldset></form>
     </section>}
-    {!isHome && activeVisit && <section className="field-surface">
-      <h2>{activeVisit.name}</h2>
+    {!isHome && !historyDate && activeVisit && <section className="field-surface">
+      <h2 tabIndex={-1} ref={wrapUpHeading}>{endRequestedAt ? 'Visit wrap-up' : activeVisit.name}</h2>
+      {endRequestedAt && <strong>{activeVisit.name}</strong>}
       <p className="field-muted">Started {fieldTime(activeVisit.start)} · {activeVisit.point
         ? 'Location recorded (±' + Math.round(activeVisit.point.accuracy) + ' m)' : 'No location recorded'}</p>
-      <form className="form field-detail" onSubmit={finishVisit}>
+      {endRequestedAt && <form className="form field-detail" onSubmit={finishVisit}><fieldset disabled={busy}>
+        <label>Contact name (optional)<input name="contact" defaultValue={previousContact || visitSalon?.owner || ''} maxLength={100}/></label>
         <label>Visit outcome<select required value={outcome} onChange={event => setOutcome(event.target.value)}>
           <option value="">Choose outcome</option>
           {visitOutcomes.map(value => <option key={value}>{value}</option>)}
@@ -236,6 +363,8 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
           <label>Follow-up date<input name="nextDate" type="date" required min={today}/></label>
         </div>}
         <label>Visit note (optional)<input name="note" maxLength={300}/></label>
+        <label>Photo proof (optional)<input name="proof" type="file" accept="image/jpeg,image/png,image/webp"/></label>
+        <small className="field-muted">One JPEG, PNG or WebP up to 12 MB. Use a sample image.</small>
         <div className="field-check"><input id="field-profile" type="checkbox" checked={profileOpen} onChange={event => setProfileOpen(event.target.checked)}/>
           <label htmlFor="field-profile">{existingProfile === emptyProfile ? 'Profile this salon for ICP' : 'Update the saved salon profile'}</label></div>
         {profileOpen && <fieldset><legend>Salon profile</legend><div className="form-grid">
@@ -244,16 +373,48 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
           <label>Google review count<input name="reviews" type="number" defaultValue={existingProfile.reviews} min="0" required/></label>
           <label>Current software or system<input name="software" defaultValue={existingProfile.software} maxLength={100}/></label>
         </div></fieldset>}
-        <div><button type="submit" className="btn primary">Save outcome</button></div>
-      </form>
+        {error && <p role="alert">{error}</p>}
+        <div className="field-actions">
+          <button type="submit" className="btn primary">{busy ? 'Saving…' : 'Save visit'}</button>
+          <button type="button" className="btn secondary" onClick={() => {
+            setEndRequestedAt(''); setError('');
+          }}>Keep visit open</button>
+        </div>
+      </fieldset></form>}
     </section>}
     {!isHome && <section className="field-surface">
-      <h2>Today’s visits</h2>
-      {visitsToday.length ? <ul className="field-timeline">{visitsToday.toReversed().map(visit =>
-        <li key={visit.id} className="field-stop"><strong>{visit.name}</strong> {visit.outcome} · {fieldTime(visit.start)}</li>)}</ul>
-        : <p className="field-muted">No completed visits today.</p>}
+      <h2>Day timeline</h2>
+      <DayTimeline visits={mapVisits} day={daily} selected={selectedPin} onSelect={setSelectedPin}/>
+      {mapVisit && <VisitDetails visit={mapVisit}/>}
     </section>}
   </section>;
+}
+
+function DayTimeline({ visits, day, selected, onSelect }) {
+  const numbers = new Map(visits.filter(visit => visit.point).map((visit, index) => [visit.id, index + 1]));
+  const items = [...visits.map(visit => ({ visit, at: visit.start })), ...(day?.timeline || [])]
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  if (!items.length) return <p className="field-muted">No activity recorded on this date.</p>;
+  return <ul className="field-timeline">{items.map(({ visit, label, at }) => visit
+    ? <li key={visit.id}><button type="button" className="field-stop" aria-pressed={selected === visit.id} onClick={() => onSelect(visit.id)}>
+      <strong>{numbers.has(visit.id) ? numbers.get(visit.id) + '. ' : ''}{visit.name}</strong> {fieldTime(at)} · {visit.outcome || 'In progress'}
+    </button></li>
+    : <li className="field-stop" key={label + at}><strong>{label}</strong> {fieldTime(at)}</li>)}</ul>;
+}
+
+function VisitDetails({ visit }) {
+  return <div className="field-detail">
+    <strong>{visit.name}</strong>
+    <p>{visit.area || visit.city} · {visit.outcome || 'In progress'}
+      {visit.end && ' · ' + formatDuration(Date.parse(visit.end) - Date.parse(visit.start)) + ' on site'}</p>
+    {visit.contact && <p>Contact · {visit.contact}</p>}
+    {visit.note && <p>{visit.note}</p>}
+    {visit.nextDate && <p>{visit.nextDate} · {visit.nextAction}</p>}
+    {visit.photoId && <VisitProof key={visit.photoId} id={visit.photoId}/>}
+    {visit.point && <a className="field-link" target="_blank" rel="noreferrer" href={googleLocationUrl(visit.point)}>
+      <Navigation size={14}/> Open in Google Maps (±{Math.round(visit.point.accuracy)} m)
+    </a>}
+  </div>;
 }
 
 export function FieldAdmin({ field, people, salons, saveField, today, now, showMap, onOpen }) {
@@ -266,7 +427,6 @@ export function FieldAdmin({ field, people, salons, saveField, today, now, showM
   const visits = useMemo(() => field.visits.filter(visit =>
     visit.rep === rep && fieldDate(visit.start) === date,
   ).sort((a, b) => a.start.localeCompare(b.start)), [field.visits, date, rep]);
-  const pinNumbers = new Map(visits.filter(visit => visit.point).map((visit, index) => [visit.id, index + 1]));
   const currentVisit = visits.find(visit => visit.id === selectedVisit);
   const summaries = new Map(reps.map(name => [name, shiftSummary(shifts.filter(shift => shift.rep === name), date, now)]));
   const day = summaries.get(rep);
@@ -314,23 +474,8 @@ export function FieldAdmin({ field, people, salons, saveField, today, now, showM
           <Metrics items={[[ 'Work time', formatDuration(day.workMs) ], [ 'Break time', formatDuration(day.breakMs) ], [ 'Recorded distance', formatDistance(day) ]]}/>
           {day.lastFix && <p className="field-muted">Last GPS fix {fieldTime(day.lastFix.at)} · ±{Math.round(day.lastFix.accuracy)} m</p>}
         </div>}
-        <ul className="field-timeline">
-          {[...visits.map(visit => ({ visit, at: visit.start })), ...(day?.timeline || [])]
-            .sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).map(({ visit, label, at }) => visit ? <li key={visit.id}><button className="field-stop"
-            aria-pressed={selectedVisit === visit.id} onClick={() => setSelectedVisit(visit.id)}>
-            <strong>{pinNumbers.has(visit.id) ? pinNumbers.get(visit.id) + '. ' : ''}{visit.name}</strong> {fieldTime(visit.start)} · {visit.outcome || 'In progress'}
-          </button></li> : <li className="field-stop" key={label + at}><strong>{label}</strong> {fieldTime(at)}</li>)}
-        </ul>
-        {currentVisit && <div className="field-detail">
-          <strong>{currentVisit.name}</strong>
-          <p>{currentVisit.area || currentVisit.city} · {currentVisit.outcome || 'In progress'}
-            {currentVisit.end && ' · ' + formatDuration(Date.parse(currentVisit.end) - Date.parse(currentVisit.start)) + ' on site'}</p>
-          {currentVisit.note && <p>{currentVisit.note}</p>}
-          {currentVisit.nextDate && <p>{currentVisit.nextDate} · {currentVisit.nextAction}</p>}
-          {currentVisit.point && <a className="field-link" target="_blank" rel="noreferrer" href={googleLocationUrl(currentVisit.point)}>
-            <Navigation size={14}/> Open in Google Maps (±{Math.round(currentVisit.point.accuracy)} m)
-          </a>}
-        </div>}
+        <DayTimeline visits={visits} day={day} selected={selectedVisit} onSelect={setSelectedVisit}/>
+        {currentVisit && <VisitDetails visit={currentVisit}/>}
       </section>}
     </div>
     {!showMap && <section className="field-surface">
