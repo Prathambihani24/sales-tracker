@@ -40,6 +40,8 @@ function VisitProof({ id }) {
 }
 
 export function SalesField({ rep, today, now, field, salons, saveField, navigate, gpsStatus, isHome }) {
+  const [shiftConfirmation, setShiftConfirmation] = useState(null);
+  const shiftDialog = useRef(null);
   const [selectedSalon, setSelectedSalon] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -109,18 +111,30 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
     const now = new Date().toISOString();
     return saveField(previous => shiftAction(previous, rep, action, now));
   }
+  useEffect(() => {
+    if (shiftConfirmation && !shiftDialog.current.open) shiftDialog.current.showModal();
+  }, [shiftConfirmation]);
+
   function toggleShift() {
-    if (shift) {
-      if (activeVisit) return changeShift('out');
-      if (window.confirm('Clock out and save this shift to Track History?')) {
-        if (changeShift('out') && !isHome) {
-          setShowCheckIn(false);
-          setHistoryDate(today);
-        }
-      }
+    if (activeVisit) return changeShift('out');
+    setError('');
+    setShiftConfirmation({ action: shift ? 'out' : 'in', shiftId: shift?.id });
+  }
+  function confirmShift() {
+    const request = shiftConfirmation;
+    if (!request) return;
+    shiftDialog.current.close();
+    setShiftConfirmation(null);
+    if (request.shiftId !== shift?.id) {
+      setError('Your shift status changed. Please try again.');
       return;
     }
-    if (changeShift(recordRoute ? 'in-with-gps' : 'in')) {
+    if (request.action === 'out') {
+      if (changeShift('out') && !isHome) {
+        setShowCheckIn(false);
+        setHistoryDate(today);
+      }
+    } else if (changeShift(recordRoute ? 'in-with-gps' : 'in')) {
       setHistoryDate('');
       if (isHome) navigate('My Visits');
     }
@@ -237,6 +251,32 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
   const visitSalon = salons.find(salon => String(salon.id) === activeVisit?.salonId);
   const previousContact = field.visits.findLast(visit => visit.salonId === activeVisit?.salonId && visit.contact)?.contact;
   return <section className="field-work" aria-label="Your field work">
+    <dialog ref={shiftDialog} aria-labelledby="shift-confirm-title" aria-describedby="shift-confirm-description"
+      onClose={() => setShiftConfirmation(null)}
+      style={{ border: '1px solid #dce9e4', borderRadius: 12, padding: 24, width: 'min(440px, calc(100vw - 32px))', maxHeight: '90vh', overflowY: 'auto', color: '#143c36' }}>
+      {shiftConfirmation && <div style={{ display: 'grid', gap: 18 }}>
+        <Clock3 size={24} aria-hidden="true"/>
+        <h2 id="shift-confirm-title">{shiftConfirmation.action === 'in' ? 'Start your field day?' : 'Finish your field day?'}</h2>
+        <p id="shift-confirm-description">{shiftConfirmation.action === 'in'
+          ? 'Your attendance starts only after you confirm clock in.'
+          : 'Confirm clock out to finish your shift and save it to Track History.'}</p>
+        {shiftConfirmation.action === 'out' ? <>
+          <Metrics items={[[ 'Distance', formatDistance(summary) ], [ 'Work time', formatDuration(summary.workMs) ], [ 'Break time', formatDuration(summary.breakMs) ]]}/>
+          <p className="field-muted">Location tracking will stop. Any ongoing break will end.</p>
+        </> : <label className="field-check">
+          <input type="checkbox" checked={recordRoute} onChange={event => setRecordRoute(event.target.checked)}/>
+          Record my work route. GPS pauses during breaks and when this page is hidden.
+        </label>}
+        <div className="field-actions">
+          <button autoFocus className="btn secondary" type="button" onClick={() => shiftDialog.current.close()}>
+            {shiftConfirmation.action === 'in' ? 'Cancel' : 'Keep working'}
+          </button>
+          <button className="btn primary" type="button" onClick={confirmShift}>
+            {shiftConfirmation.action === 'in' ? 'Confirm clock in' : 'Confirm clock out'}
+          </button>
+        </div>
+      </div>}
+    </dialog>
     {isHome && <div className="field-hero">
       <div><small>UNQUE FIELD SALES</small><h1>{onBreak ? 'On break' : shift ? 'On duty' : lastShift ? 'Clocked out' : 'Ready to start?'}</h1>
         <p>{rep} · {shift ? 'In at ' + fieldTime(shift.in) : lastShift ? 'Out at ' + fieldTime(lastShift.out) : 'Clock in to log your first visit.'}</p></div>
