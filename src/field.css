@@ -36,6 +36,7 @@
 .field-work [role="alert"] { color: #a53b31; }
 .field-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .field-detail { display: grid; gap: 7px; margin-top: 12px; }
+.field-destination { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .field-assignment { max-width: 220px; }
 .field-work fieldset { padding: 12px; border: 1px solid var(--field-line); border-radius: 8px; min-width: 0; display: grid; gap: 8px; }
 .field-check { display: flex; align-items: center; gap: 8px; font-size: 13px; }

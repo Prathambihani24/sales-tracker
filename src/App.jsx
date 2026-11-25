@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FieldAdmin, SalesField } from './FieldWork.jsx';
 import { fieldDate, fieldStorageKey } from './field-data.js';
+import { useShiftGps } from './useShiftGps.js';
 import { LayoutDashboard, UsersRound, Store, MapPin, CalendarCheck, Target, ChartNoAxesCombined, Settings2, Search, Bell, ChevronDown, ChevronRight, Plus, Download, ArrowUpRight, ArrowDownRight, ArrowRight, Menu, X, Clock3, Check, CircleCheck, Play, Square, Phone, Mail, MapPinned, SlidersHorizontal, Filter, MoreHorizontal, LogOut, Sparkles, CalendarDays, FileText, Compass, BriefcaseBusiness, ListTodo, Pencil, UserPlus, TrendingUp, AlertCircle, Building2 } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, BarChart, Bar, PieChart, Pie, Cell } from 'recharts';
 
@@ -49,7 +50,12 @@ function App(){
    try { return readField(); } catch { return emptyField; }
  });
  const [storageError,setStorageError]=useState('');
- const today=fieldDate();
+ const [now,setNow]=useState(Date.now);
+ const today=fieldDate(now);
+ useEffect(()=>{
+   const timer=window.setInterval(()=>setNow(Date.now()),15000);
+   return ()=>window.clearInterval(timer);
+ },[]);
  const [authenticated,setAuthenticated]=useState(false),[signedInEmail,setSignedInEmail]=useState(''),[role,setRole]=useState('sales'),[page,setPage]=useState('Dashboard'),[range,setRange]=useState('This month'),[search,setSearch]=useState(''),[mobileMenu,setMobileMenu]=useState(false),[baseSalons,setSalons]=useState(initialSalons),[people,setPeople]=useState(initialPeople),[detail,setDetail]=useState(null),[modal,setModal]=useState(null),[toast,setToast]=useState(''),[dayStarted,setDayStarted]=useState(false),[visitStarted,setVisitStarted]=useState(false),[selectedEmployee,setSelectedEmployee]=useState(null),[completed,setCompleted]=useState([]),[showNotifications,setShowNotifications]=useState(false);
  const rep=people.find(person=>person.name.toLowerCase().replaceAll(' ','.')+'@unque.me'===signedInEmail)?.name || 'Aarav Shah';
  const salons=useMemo(()=>[
@@ -75,11 +81,16 @@ function App(){
    window.addEventListener('storage',sync);
    return ()=>window.removeEventListener('storage',sync);
  },[]);
- function saveField(update){
+ const saveField=useCallback((update,{quiet=false}={})=>{
    try {
      const previous=readField();
      const next=update(previous);
-     if(next===previous) {setField(previous);setStorageError('The record changed in another tab. Try again.');return false;}
+     if(next===previous) {
+       if(quiet) return;
+       setField(previous);
+       setStorageError('The record changed in another tab. Try again.');
+       return false;
+     }
      localStorage.setItem(fieldStorageKey,JSON.stringify(next));
      setField(next);
      setStorageError('');
@@ -88,8 +99,10 @@ function App(){
      setStorageError('This browser could not save the record. Keep this tab open and try again.');
      return false;
    }
- }
+ },[]);
  const isAdmin=role==='admin';const nav=isAdmin?menuAdmin:menuSales;const actualPage=nav.some(n=>n[0]===page)?page:nav[0][0];
+ const recordingShift=authenticated&&!isAdmin ? field.shifts.find(shift=>shift.rep===rep&&!shift.out) : null;
+ const gpsStatus=useShiftGps(recordingShift,saveField);
  function switchRole(r){setRole(r);setPage(r==='admin'?'Dashboard':'My Dashboard');setSelectedEmployee(null);setDetail(null);setMobileMenu(false);showToast(`Switched to ${r==='admin'?'Admin':'Salesperson'} demo`)}
  function showToast(msg){setToast(msg);window.setTimeout(()=>setToast(''),3200)}
  function navigate(p){setPage(p);setSelectedEmployee(null);setMobileMenu(false);setSearch('')}
@@ -111,15 +124,15 @@ function App(){
    <aside className={'sidebar '+(mobileMenu?'open':'')}><div className="sidebar-logo"><Logo/><button className="mobile-close" onClick={()=>setMobileMenu(false)}><X size={19}/></button></div><div className="workspace"><div className="workspace-icon"><Building2 size={19}/></div><div className="workspace-name"><strong>UnQue Technologies</strong><small>Field Sales · India</small></div><ChevronDown size={15}/></div><div className="nav-label">WORKSPACE</div><nav className="nav">{nav.map(([name,Icon])=><button key={name} className={'nav-link '+(actualPage===name?'active':'')} onClick={()=>navigate(name)}><Icon size={19} strokeWidth={1.8}/><span>{name}</span>{name==='Follow-ups'&&<b className="mini-count">3</b>}</button>)}</nav><div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><Sparkles size={17}/></div><strong>Sales intelligence</strong><p>One workspace for visits, pipeline, follow-ups and targets.</p><button onClick={()=>showToast('This is a frontend-only handoff prototype')}>About this demo <ArrowRight size={14}/></button></div><button className="nav-link settings-link" onClick={()=>setModal('settings')}><Settings2 size={19}/> Settings</button><button className="nav-link settings-link" onClick={()=>{setAuthenticated(false);setSignedInEmail('');}}><LogOut size={19}/> Sign out</button><div className="side-user"><Avatar name={isAdmin?'UnQue Admin':rep} initials={isAdmin?'UA':undefined}/><div><strong>{isAdmin?'UnQue Admin':rep}</strong><small>{signedInEmail|| (isAdmin?'Company administrator':'Field salesperson')}</small></div><MoreHorizontal size={19}/></div></div></aside>
    <main className="main"><header className="topbar"><div className="topbar-left"><button className="icon-btn hamburger" onClick={()=>setMobileMenu(true)}><Menu size={21}/></button><span className="breadcrumb">Workspace</span><ChevronRight size={14} className="muted"/><span className="breadcrumb-current">{selectedEmployee?selectedEmployee.name:actualPage}</span></div><div className="topbar-right"><span className="demo-label">INTERACTIVE DEMO</span><div className="role-picker"><select aria-label="Demo role" value={role} onChange={e=>switchRole(e.target.value)}><option value="admin">Admin view</option><option value="sales">Salesperson view</option></select><ChevronDown size={14}/></div><div className="notification-holder"><button className="icon-btn notify" aria-label="Notifications" onClick={()=>setShowNotifications(v=>!v)}><Bell size={19}/><i/></button>{showNotifications&&<div className="notification-pop"><strong>Notifications</strong><p>3 follow-ups are coming up today or tomorrow.</p><button onClick={()=>{setShowNotifications(false);navigate(isAdmin?'Salons & Leads':'Follow-ups')}}>View follow-ups <ArrowRight size={14}/></button></div>}</div><Avatar name={isAdmin?'UnQue Admin':rep} initials={isAdmin?'UA':undefined} size="sm"/></div></header>
    <div className="content">{storageError&&<p className="login-error" role="alert">{storageError}</p>}{selectedEmployee? <EmployeeDetail person={selectedEmployee} onBack={()=>setSelectedEmployee(null)} onOpenSalon={setDetail}/>:<>
-      {actualPage==='Dashboard'&&<><FieldAdmin {...{field,people,salons,saveField,today}} onOpen={()=>navigate('Field Map')}/>
+      {actualPage==='Dashboard'&&<><FieldAdmin {...{field,people,salons,saveField,today,now}} onOpen={()=>navigate('Field Map')}/>
         <div className="field-dashboard-divider"><Dashboard {...{isAdmin,range,setRange,dayStarted,startDay,startVisit,visitStarted,people,salons,showToast,navigate,setDetail}}/></div></>}
-      {actualPage==='My Dashboard'&&<SalesField key="home" {...{rep,today,field,salons,saveField,navigate}} isHome/>}
+      {actualPage==='My Dashboard'&&<SalesField key="home" {...{rep,today,now,field,salons,saveField,navigate,gpsStatus}} isHome/>}
       {(actualPage==='Salons & Leads'||actualPage==='My Salons')&&<SalonsPage {...{isAdmin,filtered,search,setSearch,exportCSV,setModal,setDetail}}/>}
       {actualPage==='Team'&&<TeamPage {...{people,setSelectedEmployee,setModal,exportCSV}}/>}
-      {(actualPage==='Field Map'||actualPage==='Visits')&&<FieldAdmin key="map" {...{field,people,salons,saveField,today}} showMap/>}
-      {actualPage==='My Visits'&&<SalesField key="visits" {...{rep,today,field,salons,saveField,navigate}}/>}
-      {actualPage==='Attendance'&&(isAdmin ? <FieldAdmin {...{field,people,salons,saveField,today}} onOpen={()=>navigate('Field Map')}/>
-        : <SalesField key="attendance" {...{rep,today,field,salons,saveField,navigate}} isHome/>)}
+      {(actualPage==='Field Map'||actualPage==='Visits')&&<FieldAdmin key="map" {...{field,people,salons,saveField,today,now}} showMap/>}
+      {actualPage==='My Visits'&&<SalesField key="visits" {...{rep,today,now,field,salons,saveField,navigate,gpsStatus}}/>}
+      {actualPage==='Attendance'&&(isAdmin ? <FieldAdmin {...{field,people,salons,saveField,today,now}} onOpen={()=>navigate('Field Map')}/>
+        : <SalesField key="attendance" {...{rep,today,now,field,salons,saveField,navigate,gpsStatus}} isHome/>)}
       {(actualPage==='Targets'||actualPage==='My Targets')&&<TargetsPage {...{isAdmin,people,showToast}}/>}
       {actualPage==='Reports'&&<ReportsPage {...{range,setRange,exportCSV,people}}/>}
       {actualPage==='Follow-ups'&&<div className="field-work">

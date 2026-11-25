@@ -34,6 +34,11 @@ export function googleLocationUrl(point) {
     encodeURIComponent(point.lat + ',' + point.lng);
 }
 
+export function googleDirectionsUrl(salon) {
+  const destination = [salon.name, salon.area, salon.city].filter(Boolean).join(', ');
+  return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(destination);
+}
+
 export function captureLocation(geolocation = globalThis.navigator?.geolocation) {
   return new Promise(resolve => {
     if (!geolocation) {

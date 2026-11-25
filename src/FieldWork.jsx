@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { CalendarDays, Clock3, LocateFixed, MapPin, Navigation, Plus } from 'lucide-react';
 import FieldMap from './FieldMap.jsx';
-import { captureLocation, fieldDate, fieldTime, googleLocationUrl, icpCategory, salonKey, visitOutcomes, visitStats } from './field-data.js';
+import { captureLocation, fieldDate, fieldTime, googleDirectionsUrl, googleLocationUrl, icpCategory, salonKey, visitOutcomes, visitStats } from './field-data.js';
+import { activeBreak, formatDistance, formatDuration, shiftAction, shiftsOnDate, shiftSummary } from './shift-route.js';
 import './field.css';
 
 const followupOutcomes = ['Owner unavailable', 'Spoke to owner', 'Demo booked'];
@@ -13,45 +14,51 @@ function Metrics({ items }) {
   </div>;
 }
 
-export function SalesField({ rep, today, field, salons, saveField, navigate, isHome }) {
+export function SalesField({ rep, today, now, field, salons, saveField, navigate, gpsStatus, isHome }) {
   const [selectedSalon, setSelectedSalon] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [outcome, setOutcome] = useState('');
   const [profileOpen, setProfileOpen] = useState(false);
-  const shift = field.shifts.find(entry => entry.rep === rep && !entry.out);
-  const todayShifts = field.shifts.filter(entry => entry.rep === rep && fieldDate(entry.in) === today);
+  const [recordRoute, setRecordRoute] = useState(false);
+  const [showStopsMap, setShowStopsMap] = useState(false);
+  const [selectedStop, setSelectedStop] = useState('');
+  const repShifts = field.shifts.filter(entry => entry.rep === rep);
+  const shift = repShifts.find(entry => !entry.out);
+  const todayShifts = shiftsOnDate(repShifts, today, now);
+  const summary = shiftSummary(todayShifts, today, now);
+  const onBreak = activeBreak(shift);
   const lastShift = todayShifts.at(-1);
   const activeVisit = field.visits.find(visit => visit.rep === rep && !visit.end);
   const visitsToday = field.visits.filter(visit => visit.rep === rep && visit.end && fieldDate(visit.start) === today);
   const stats = visitStats(visitsToday);
   const assigned = salons.filter(salon => salon.assigned === rep);
+  const selectedDestination = assigned.find(salon => String(salon.id) === selectedSalon);
+  const destinations = assigned.filter(salon =>
+    !visitsToday.some(visit => visit.salonId === String(salon.id)));
+  const destinationsWithPins = destinations.flatMap(salon => {
+    const checkIn = field.visits.findLast(visit => visit.salonId === String(salon.id) && visit.point);
+    return checkIn ? [{ id: String(salon.id), name: salon.name, point: checkIn.point }] : [];
+  });
+  const mapStop = destinations.find(salon => String(salon.id) === selectedStop);
   const due = Object.entries(field.followups).filter(([id, visit]) =>
     assigned.some(salon => String(salon.id) === id) && visit.nextDate <= today,
   );
 
-  function toggleShift() {
+  function changeShift(action) {
     setError('');
     if (activeVisit) {
-      setError('Finish the active visit before clocking out.');
+      setError('Finish the active visit before changing your shift status.');
       return;
     }
     const now = new Date().toISOString();
-    saveField(previous => {
-      const current = previous.shifts.find(entry => entry.rep === rep && !entry.out);
-      if (current && previous.visits.some(visit => visit.rep === rep && !visit.end)) return previous;
-      return {
-        ...previous,
-        shifts: current
-          ? previous.shifts.map(entry => entry.id === current.id ? { ...entry, out: now } : entry)
-          : [...previous.shifts, { id: crypto.randomUUID(), rep, in: now }],
-      };
-    });
+    saveField(previous => shiftAction(previous, rep, action, now));
   }
+  const toggleShift = () => changeShift(shift ? 'out' : recordRoute ? 'in-with-gps' : 'in');
 
   async function startVisit(event) {
     event.preventDefault();
-    if (busy || activeVisit || !shift) return;
+    if (busy || activeVisit || !shift || onBreak) return;
     setError('');
     const input = new FormData(event.currentTarget);
     const salon = assigned.find(entry => String(entry.id) === selectedSalon);
@@ -69,8 +76,9 @@ export function SalesField({ rep, today, field, salons, saveField, navigate, isH
     try {
       const point = input.get('withLocation') ? await captureLocation() : null;
       const recorded = saveField(previous => {
+        const currentShift = previous.shifts.find(entry => entry.id === shift.id);
         if (previous.visits.some(visit => visit.rep === rep && !visit.end) ||
-            !previous.shifts.some(entry => entry.rep === rep && !entry.out)) return previous;
+            !currentShift || currentShift.out || activeBreak(currentShift)) return previous;
         // shortcut: match a walk-in by name, city and area until a stable salon directory exists.
         const matches = [...salons, ...Object.values(previous.leads)];
         const existing = salon || matches.find(entry => salonKey(entry) === salonKey(draft));
@@ -135,7 +143,7 @@ export function SalesField({ rep, today, field, salons, saveField, navigate, isH
   const existingProfile = field.profiles[activeVisit?.salonId] || emptyProfile;
   return <section className="field-work" aria-label="Your field work">
     {isHome && <div className="field-hero">
-      <div><small>UNQUE FIELD SALES</small><h1>{shift ? 'On duty' : lastShift ? 'Clocked out' : 'Ready to start?'}</h1>
+      <div><small>UNQUE FIELD SALES</small><h1>{onBreak ? 'On break' : shift ? 'On duty' : lastShift ? 'Clocked out' : 'Ready to start?'}</h1>
         <p>{rep} · {shift ? 'In at ' + fieldTime(shift.in) : lastShift ? 'Out at ' + fieldTime(lastShift.out) : 'Clock in to log your first visit.'}</p></div>
       <button className="btn" type="button" onClick={toggleShift} disabled={busy}>
         <Clock3 size={17}/> {shift ? 'Clock out' : 'Clock in'}
@@ -145,8 +153,19 @@ export function SalesField({ rep, today, field, salons, saveField, navigate, isH
       <button className="btn secondary" type="button" onClick={toggleShift} disabled={busy}>
         <Clock3 size={17}/> {shift ? 'Clock out' : 'Clock in'}
       </button>
-      <span className="field-muted">{shift ? 'On duty since ' + fieldTime(shift.in) : 'Clock in to start a visit.'}</span>
+      <span className="field-muted">{onBreak ? 'Break started ' + fieldTime(onBreak.start) : shift ? 'On duty since ' + fieldTime(shift.in) : 'Clock in to start a visit.'}</span>
     </div>}
+    {!shift && <label className="field-check">
+      <input type="checkbox" checked={recordRoute} onChange={event => setRecordRoute(event.target.checked)}/>
+      Record my work route during this shift. GPS pauses during breaks and when this page is hidden.
+    </label>}
+    {shift && <div className="field-actions">
+      <button className="btn secondary" type="button" disabled={busy} onClick={() => changeShift(onBreak ? 'break-end' : 'break-start')}>
+        {onBreak ? 'End break' : 'Start break'}
+      </button>
+      <span className="field-muted" role="status">{gpsStatus}</span>
+    </div>}
+    <Metrics items={[[ 'Work time', formatDuration(summary.workMs) ], [ 'Break time', formatDuration(summary.breakMs) ], [ 'Recorded distance', formatDistance(summary) ]]}/>
     <p className="field-muted">Pilot demo · Records stay in this browser. Use test data.</p>
     {error && <p role="alert">{error}</p>}
     {isHome && <Metrics items={[[ 'Salons visited today', stats.stops ], [ 'Owner conversations', stats.conversations ], [ 'Demos booked', stats.demos ]]}/>}
@@ -154,12 +173,33 @@ export function SalesField({ rep, today, field, salons, saveField, navigate, isH
       <button className="btn primary" onClick={() => navigate('My Visits')}><MapPin size={17}/> {activeVisit ? 'Resume active visit' : 'Log salon visit'}</button>
       <button className="btn secondary" onClick={() => navigate('Follow-ups')}><CalendarDays size={17}/> Follow-ups</button>
     </div>}
+    {isHome && <section className="field-surface">
+      <h2>Assigned salon stops</h2>
+      {destinations.length > 0 && <div className="field-detail">
+        <div><button type="button" className="btn secondary" aria-expanded={showStopsMap} onClick={() => setShowStopsMap(open => !open)}>
+          <MapPin size={16}/> {showStopsMap ? 'Hide map' : 'Show stops on map'}
+        </button></div>
+        {showStopsMap && <>
+          <FieldMap visits={destinationsWithPins} onSelect={setSelectedStop}/>
+          <p className="field-muted">Pins use previous check-in locations. Directions are available for every assigned stop.</p>
+          {mapStop && <a className="field-link" href={googleDirectionsUrl(mapStop)} target="_blank" rel="noreferrer">
+            Directions to {mapStop.name}
+          </a>}
+        </>}
+      </div>}
+      {destinations.length ? <ul className="field-timeline">{destinations.map(salon =>
+        <li className="field-stop field-destination" key={salon.id}>
+          <div><strong>{salon.name}</strong><div className="field-muted">{[salon.area, salon.city].filter(Boolean).join(', ')}</div></div>
+          <a className="field-link" href={googleDirectionsUrl(salon)} target="_blank" rel="noreferrer">Directions</a>
+        </li>)}</ul> : <p className="field-muted">No assigned stops left for today.</p>}
+    </section>}
     {isHome && due.length > 0 && <section className="field-surface">
       <h2>Due follow-ups</h2>
       <ul className="field-timeline">{due.map(([id, visit]) =>
         <li key={id}>{visit.name} · {visit.nextAction} · {visit.nextDate}</li>)}</ul>
     </section>}
-    {!isHome && shift && !activeVisit && <section className="field-surface">
+    {!isHome && onBreak && <p className="field-muted">End your break to start a salon visit.</p>}
+    {!isHome && shift && !onBreak && !activeVisit && <section className="field-surface">
       <h2>Check in at a salon</h2>
       <form className="form" onSubmit={startVisit}><fieldset disabled={busy}>
         <label>Salon<select required value={selectedSalon} onChange={event => setSelectedSalon(event.target.value)}>
@@ -167,6 +207,9 @@ export function SalesField({ rep, today, field, salons, saveField, navigate, isH
           {assigned.map(salon => <option value={salon.id} key={salon.id}>{salon.name} · {salon.area || salon.city}</option>)}
           <option value="walk-in">Add a walk-in</option>
         </select></label>
+        {selectedDestination && <a className="field-link" href={googleDirectionsUrl(selectedDestination)} target="_blank" rel="noreferrer">
+          Get directions to {selectedDestination.name}
+        </a>}
         {selectedSalon === 'walk-in' && <>
           <label>Salon name<input name="name" required maxLength={100}/></label>
           <div className="form-grid">
@@ -213,11 +256,11 @@ export function SalesField({ rep, today, field, salons, saveField, navigate, isH
   </section>;
 }
 
-export function FieldAdmin({ field, people, salons, saveField, today, showMap, onOpen }) {
+export function FieldAdmin({ field, people, salons, saveField, today, now, showMap, onOpen }) {
   const [date, setDate] = useState(today);
   const [selectedRep, setSelectedRep] = useState('');
   const [selectedVisit, setSelectedVisit] = useState('');
-  const shifts = field.shifts.filter(shift => fieldDate(shift.in) === date);
+  const shifts = shiftsOnDate(field.shifts, date, now);
   const reps = [...new Set([...people.map(person => person.name), ...shifts.map(shift => shift.rep)])];
   const rep = reps.includes(selectedRep) ? selectedRep : reps[0];
   const visits = useMemo(() => field.visits.filter(visit =>
@@ -225,7 +268,12 @@ export function FieldAdmin({ field, people, salons, saveField, today, showMap, o
   ).sort((a, b) => a.start.localeCompare(b.start)), [field.visits, date, rep]);
   const pinNumbers = new Map(visits.filter(visit => visit.point).map((visit, index) => [visit.id, index + 1]));
   const currentVisit = visits.find(visit => visit.id === selectedVisit);
-  const onDuty = new Set(shifts.filter(shift => !shift.out).map(shift => shift.rep)).size;
+  const summaries = new Map(reps.map(name => [name, shiftSummary(shifts.filter(shift => shift.rep === name), date, now)]));
+  const day = summaries.get(rep);
+  const mapPaths = useMemo(() => shiftSummary(
+    field.shifts.filter(shift => shift.rep === rep), date, Date.now(),
+  ).paths, [field.shifts, date, rep]);
+  const onDuty = new Set(shifts.filter(shift => date === today && !shift.out && !activeBreak(shift)).map(shift => shift.rep)).size;
   const profiles = salons.filter(salon => field.profiles[salon.id]);
   const qualified = profiles.filter(salon => icpCategory(field.profiles[salon.id]) === 'Qualified ICP');
   const latestShiftByRep = new Map(shifts.map(shift => [shift.rep, shift]));
@@ -249,8 +297,9 @@ export function FieldAdmin({ field, people, salons, saveField, today, showMap, o
           const shift = latestShiftByRep.get(name);
           const summary = visitStats(field.visits.filter(visit => visit.rep === name && visit.end && fieldDate(visit.start) === date));
           const details = <><strong>{name}</strong>
-            <small>{shift ? 'In ' + fieldTime(shift.in) + (shift.out ? ' · Out ' + fieldTime(shift.out) : ' · On duty') : 'No clock-in'}</small>
-            <small>{summary.stops} salons visited · {summary.demos} demos booked</small></>;
+            <small>{shift ? 'In ' + fieldTime(shift.in) + (shift.out ? ' · Out ' + fieldTime(shift.out) : activeBreak(shift) && date === today ? ' · On break' : date === today ? ' · On duty' : '') : 'No clock-in'}</small>
+            <small>{summary.stops} salons visited · {summary.demos} demos booked</small>
+            <small>{formatDistance(summaries.get(name))} recorded · {formatDuration(summaries.get(name).breakMs)} break</small></>;
           return showMap ? <button className="field-person" aria-pressed={rep === name} key={name} onClick={() => {
             setSelectedRep(name); setSelectedVisit('');
           }}>{details}</button> : <div className="field-person" key={name}>{details}</div>;
@@ -259,17 +308,23 @@ export function FieldAdmin({ field, people, salons, saveField, today, showMap, o
       </section>
       {showMap && <section className="field-surface">
         <h2>{rep || 'Visit map'}</h2>
-        <FieldMap visits={visits} onSelect={setSelectedVisit}/>
-        <p className="field-muted">Lines connect check-ins in visit order. Distance driven is unavailable.</p>
+        <FieldMap visits={visits} paths={mapPaths} onSelect={setSelectedVisit}/>
+        <p className="field-muted">The route shows recorded GPS segments. Numbered pins show salon check-ins.</p>
+        {day && <div className="field-detail">
+          <Metrics items={[[ 'Work time', formatDuration(day.workMs) ], [ 'Break time', formatDuration(day.breakMs) ], [ 'Recorded distance', formatDistance(day) ]]}/>
+          {day.lastFix && <p className="field-muted">Last GPS fix {fieldTime(day.lastFix.at)} · ±{Math.round(day.lastFix.accuracy)} m</p>}
+        </div>}
         <ul className="field-timeline">
-          {visits.map(visit => <li key={visit.id}><button className="field-stop"
+          {[...visits.map(visit => ({ visit, at: visit.start })), ...(day?.timeline || [])]
+            .sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).map(({ visit, label, at }) => visit ? <li key={visit.id}><button className="field-stop"
             aria-pressed={selectedVisit === visit.id} onClick={() => setSelectedVisit(visit.id)}>
             <strong>{pinNumbers.has(visit.id) ? pinNumbers.get(visit.id) + '. ' : ''}{visit.name}</strong> {fieldTime(visit.start)} · {visit.outcome || 'In progress'}
-          </button></li>)}
+          </button></li> : <li className="field-stop" key={label + at}><strong>{label}</strong> {fieldTime(at)}</li>)}
         </ul>
         {currentVisit && <div className="field-detail">
           <strong>{currentVisit.name}</strong>
-          <p>{currentVisit.area || currentVisit.city} · {currentVisit.outcome || 'In progress'}</p>
+          <p>{currentVisit.area || currentVisit.city} · {currentVisit.outcome || 'In progress'}
+            {currentVisit.end && ' · ' + formatDuration(Date.parse(currentVisit.end) - Date.parse(currentVisit.start)) + ' on site'}</p>
           {currentVisit.note && <p>{currentVisit.note}</p>}
           {currentVisit.nextDate && <p>{currentVisit.nextDate} · {currentVisit.nextAction}</p>}
           {currentVisit.point && <a className="field-link" target="_blank" rel="noreferrer" href={googleLocationUrl(currentVisit.point)}>

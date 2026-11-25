@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 const key = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
 const mapId = import.meta.env.VITE_GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID';
 let mapsRequest;
+const emptyPaths = [];
 
 function loadGoogleMaps() {
   if (window.google?.maps?.importLibrary) return Promise.resolve();
@@ -42,11 +43,12 @@ function loadGoogleMaps() {
   return mapsRequest;
 }
 
-export default function FieldMap({ visits, onSelect }) {
+export default function FieldMap({ visits, paths = emptyPaths, onSelect }) {
   const container = useRef(null);
   const [engine, setEngine] = useState(null);
   const [error, setError] = useState(false);
   const points = useMemo(() => visits.filter(visit => visit.point), [visits]);
+  const coordinates = useMemo(() => [...points.map(visit => visit.point), ...paths.flat()], [points, paths]);
 
   useEffect(() => {
     if (!key) return;
@@ -74,49 +76,52 @@ export default function FieldMap({ visits, onSelect }) {
   }, []);
 
   useEffect(() => {
-    if (!engine || error || !points.length) return;
+    if (!engine || error || !coordinates.length) return;
     const { map, maps, markers } = engine;
-    const path = points.map(({ point }) => ({ lat: point.lat, lng: point.lng }));
     const pins = points.map((visit, index) => {
       const badge = new markers.PinElement({ glyphText: String(index + 1), background: '#087562', borderColor: '#064d40', glyphColor: '#fff' });
       const pin = new markers.AdvancedMarkerElement({
-        map, position: path[index], title: visit.name, gmpClickable: true,
+        map, position: visit.point, title: visit.name, gmpClickable: true,
       });
       pin.append(badge);
       const select = () => onSelect(visit.id);
       pin.addEventListener('gmp-click', select);
       return { pin, select };
     });
-    const line = path.length > 1
-      ? new maps.Polyline({ map, path, strokeColor: '#087562', strokeOpacity: 0.85, strokeWeight: 3 })
-      : null;
-    if (path.length === 1) {
-      map.setCenter(path[0]);
+    const lines = paths.filter(path => path.length > 1).map(path =>
+      new maps.Polyline({ map, path, strokeColor: '#087562', strokeOpacity: 0.85, strokeWeight: 3 }));
+    const latest = paths.at(-1)?.at(-1);
+    const lastPin = latest && new markers.AdvancedMarkerElement({
+      map, position: latest, title: 'Last recorded GPS fix',
+    });
+    if (coordinates.length === 1) {
+      map.setCenter(coordinates[0]);
       map.setZoom(15);
     } else {
       const bounds = new window.google.maps.LatLngBounds();
-      path.forEach(point => bounds.extend(point));
+      coordinates.forEach(point => bounds.extend(point));
       if (bounds.getNorthEast().equals(bounds.getSouthWest())) {
-        map.setCenter(path[0]);
+        map.setCenter(coordinates[0]);
         map.setZoom(15);
       } else {
         map.fitBounds(bounds, 48);
       }
     }
     return () => {
-      line?.setMap(null);
+      lines.forEach(line => line.setMap(null));
+      if (lastPin) lastPin.map = null;
       pins.forEach(({ pin, select }) => {
         pin.removeEventListener('gmp-click', select);
         pin.map = null;
       });
     };
-  }, [engine, error, points, onSelect]);
+  }, [engine, error, points, paths, coordinates, onSelect]);
 
   return <div className="field-map">
     {key && <div ref={container} className="field-map-canvas" aria-label="Map of recorded salon check-ins" />}
-    {(!key || error || !points.length || !engine) && <div className="field-map-message" role="status">
-      {!key ? 'Google Maps key required' : error ? 'Google Maps unavailable' : !engine ? 'Loading map…' : 'No check-ins with location'}
-      <small>{!key || error ? 'Visit details and Google Maps links are available in the timeline.' : 'Visit pins appear when a rep records a location.'}</small>
+    {(!key || error || !coordinates.length || !engine) && <div className="field-map-message" role="status">
+      {!key ? 'Google Maps key required' : error ? 'Google Maps unavailable' : !engine ? 'Loading map…' : 'No locations recorded yet'}
+      <small>{!key || error ? 'Google Maps links are still available.' : 'Pins appear after a location is recorded.'}</small>
     </div>}
   </div>;
 }
