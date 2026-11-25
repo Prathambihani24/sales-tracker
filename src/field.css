@@ -1,0 +1,50 @@
+.field-work { --field-ink: #143c36; --field-muted: #536a65; --field-accent: #087562; --field-line: #dce9e4; color: var(--field-ink); display: grid; gap: 18px; }
+.field-hero { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 24px 27px; background: #123c34; color: white; border-radius: 14px; }
+.field-hero h1 { font-size: clamp(24px, 3vw, 36px); margin: 4px 0; }
+.field-hero p, .field-hero small { color: #d9eee7; }
+.field-hero .btn { background: #e8faf3; color: #124a3d; white-space: nowrap; box-shadow: none; }
+.field-metrics { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--field-line); border-radius: 11px; background: white; }
+.field-metrics > div { display: grid; gap: 4px; padding: 14px 18px; }
+.field-metrics > div + div { border-left: 1px solid var(--field-line); }
+.field-metrics strong { font-size: 23px; }
+.field-metrics span, .field-muted { color: var(--field-muted); font-size: 13px; line-height: 1.5; }
+.field-surface { border: 1px solid var(--field-line); border-radius: 11px; padding: 17px; background: #fff; min-width: 0; }
+.field-surface h2 { margin-bottom: 10px; font-size: 18px; }
+.field-work .form { padding: 0; }
+.field-work .form label, .field-filters label { color: var(--field-ink); font-size: 13px; }
+.field-work .form input, .field-work .form select, .field-work .full-select, .field-filters input { font-size: 16px; min-height: 42px; }
+.field-filters { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
+.field-filters label { display: grid; gap: 5px; }
+.field-filters input { padding: 8px; border: 1px solid var(--field-line); border-radius: 7px; color: inherit; background: white; }
+.field-layout { display: grid; grid-template-columns: minmax(235px, 0.8fr) minmax(0, 2fr); gap: 14px; }
+.field-people { display: grid; gap: 8px; align-content: start; }
+.field-team-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; }
+.field-dashboard-divider { margin-top: 30px; border-top: 1px solid #dce9e4; padding-top: 18px; }
+.field-person { text-align: left; padding: 12px; background: white; border: 1px solid var(--field-line); color: var(--field-ink); border-radius: 8px; }
+.field-person[aria-pressed="true"], .field-stop[aria-pressed="true"] { background: #eef8f4; border-color: var(--field-accent); }
+.field-person strong, .field-person small { display: block; }
+.field-person small { margin-top: 5px; color: var(--field-muted); }
+.field-map { position: relative; min-height: 330px; border: 1px solid var(--field-line); background: #eff6f2; border-radius: 8px; overflow: hidden; }
+.field-map-canvas, .field-map-message { position: absolute; inset: 0; }
+.field-map-message { display: grid; align-content: center; justify-items: center; gap: 7px; background: #eff6f2; text-align: center; padding: 18px; font-weight: 700; }
+.field-map-message small { color: var(--field-muted); font-weight: 400; }
+.field-timeline { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+.field-stop { width: 100%; border: 1px solid var(--field-line); border-radius: 6px; background: transparent; color: var(--field-ink); text-align: left; padding: 9px 11px; }
+.field-stop strong { margin-right: 9px; }
+.field-link { color: #075b4d; text-decoration: underline; }
+.field-work .btn { min-height: 42px; }
+.field-work [role="alert"] { color: #a53b31; }
+.field-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.field-detail { display: grid; gap: 7px; margin-top: 12px; }
+.field-assignment { max-width: 220px; }
+.field-work fieldset { padding: 12px; border: 1px solid var(--field-line); border-radius: 8px; min-width: 0; display: grid; gap: 8px; }
+.field-check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.field-check input { width: auto !important; min-height: 0 !important; }
+.field-work :focus-visible { outline: 2px solid #087562; outline-offset: 3px; }
+@media(max-width: 720px) {
+  .field-hero { align-items: flex-start; flex-direction: column; padding: 18px; }
+  .field-metrics > div { padding: 9px; }
+  .field-metrics strong { font-size: 20px; }
+  .field-layout { grid-template-columns: 1fr; }
+  .field-map { min-height: 270px; }
+}
