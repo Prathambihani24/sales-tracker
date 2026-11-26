@@ -6,7 +6,12 @@ import { activeBreak, formatDistance, formatDuration, shiftAction, shiftsOnDate,
 import { deleteVisitPhoto, readVisitPhoto, saveVisitPhoto } from './visit-photo.js';
 import './field.css';
 
-const followupOutcomes = ['Owner unavailable', 'Spoke to owner', 'Demo booked'];
+const followupOutcomes = ['Decision-maker unavailable', 'Spoke to decision-maker', 'Demo booked', 'Needs time', 'Too busy to approach'];
+const visitStages = {
+  travelling: 'Travelling to salon',
+  'pre-planning': 'Pre-planning outside',
+  entering: 'About to enter',
+};
 const emptyProfile = { chairs: '', rating: '', reviews: '', software: '' };
 
 function Metrics({ items }) {
@@ -89,6 +94,9 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
   }, [historyDate, mapVisits, salons, field.visits, rep]);
   const mapStop = assigned.find(salon => 'stop-' + salon.id === selectedPin);
   const mapVisit = mapVisits.find(visit => visit.id === selectedPin);
+  const previousVisits = activeVisit ? field.visits.filter(visit =>
+    visit.salonId === activeVisit.salonId && visit.id !== activeVisit.id && visit.end,
+  ).sort((a, b) => b.end.localeCompare(a.end)) : [];
   const due = Object.entries(field.followups).filter(([id, visit]) =>
     assigned.some(salon => String(salon.id) === id) && visit.nextDate <= today,
   );
@@ -177,7 +185,7 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
           leads: existing ? previous.leads : { ...previous.leads, [current.id]: current },
           visits: [...previous.visits, {
             id: crypto.randomUUID(), salonId: String(current.id), rep, name: current.name,
-            city: current.city, area: current.area, start, point,
+            city: current.city, area: current.area, start, point, stage: 'travelling', travelStart: start,
           }],
         };
       });
@@ -193,6 +201,14 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
     } finally {
       setBusy(false);
     }
+  }
+
+  function updateActiveVisit(changes) {
+    if (!activeVisit || busy) return;
+    saveField(previous => ({
+      ...previous,
+      visits: previous.visits.map(visit => visit.id === activeVisit.id && !visit.end ? { ...visit, ...changes } : visit),
+    }));
   }
 
   async function finishVisit(event) {
@@ -216,6 +232,10 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
     const result = {
       ...activeVisit, end: endRequestedAt, outcome, photoId,
       contact: String(data.get('contact') || '').trim(),
+      contactRole: String(data.get('contactRole') || ''),
+      decisionMaker: String(data.get('decisionMaker') || ''),
+      leadTemperature: String(data.get('leadTemperature') || ''),
+      nextPurpose: String(data.get('nextPurpose') || ''),
       note: String(data.get('note') || '').trim(), nextDate, nextAction,
     };
     setBusy(true);
@@ -390,10 +410,46 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
     {!isHome && !historyDate && activeVisit && <section className="field-surface">
       <h2 tabIndex={-1} ref={wrapUpHeading}>{endRequestedAt ? 'Visit wrap-up' : activeVisit.name}</h2>
       {endRequestedAt && <strong>{activeVisit.name}</strong>}
-      <p className="field-muted">Started {fieldTime(activeVisit.start)} · {activeVisit.point
+      <p className="field-muted">{visitStages[activeVisit.stage] || 'Visit in progress'} · Started {fieldTime(activeVisit.start)} · {activeVisit.point
         ? 'Location recorded (±' + Math.round(activeVisit.point.accuracy) + ' m)' : 'No location recorded'}</p>
+      {!endRequestedAt && previousVisits.length > 0 && <div className="field-history-card">
+        <strong>Previous salon history</strong>
+        <p>{previousVisits[0].outcome || 'Visit completed'} · {fieldDate(previousVisits[0].end)}{previousVisits[0].nextAction ? ' · ' + previousVisits[0].nextAction : ''}</p>
+      </div>}
+      {!endRequestedAt && activeVisit.stage === 'travelling' && <div className="field-detail">
+        <p>Start pre-planning only after you have parked safely near the salon.</p>
+        <button className="btn primary" type="button" onClick={() => updateActiveVisit({ stage: 'pre-planning', arrivedAt: new Date().toISOString() })}>Arrived · begin pre-planning</button>
+      </div>}
+      {!endRequestedAt && activeVisit.stage === 'pre-planning' && <form className="form field-detail" onSubmit={event => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        updateActiveVisit({
+          prePlanning: {
+            rating: String(data.get('rating') || ''), reviews: String(data.get('reviews') || ''),
+            rush: String(data.get('rush') || ''), observation: String(data.get('observation') || '').trim(),
+          },
+        });
+      }}><fieldset disabled={busy}>
+        <strong>Outside the salon</strong>
+        <p className="field-muted">All observations are optional. Record only what you can see safely before entering.</p>
+        <div className="form-grid">
+          <label>Google rating<input name="rating" type="number" min="0" max="5" step="0.1" defaultValue={activeVisit.prePlanning?.rating || ''}/></label>
+          <label>Google review count<input name="reviews" type="number" min="0" defaultValue={activeVisit.prePlanning?.reviews || ''}/></label>
+          <label>Salon rush<select name="rush" defaultValue={activeVisit.prePlanning?.rush || ''}><option value="">Not observed</option><option>Quiet</option><option>Moderate</option><option>Very busy</option></select></label>
+        </div>
+        <label>Initial observation<input name="observation" maxLength={240} defaultValue={activeVisit.prePlanning?.observation || ''} placeholder="Size, signage, services, or anything useful"/></label>
+        <div className="field-actions"><button className="btn secondary" type="submit">Save pre-planning</button><button className="btn primary" type="button" onClick={() => updateActiveVisit({ stage: 'entering', enteredAt: new Date().toISOString() })}>About to get in</button><button className="btn secondary" type="button" onClick={() => setEndRequestedAt(new Date().toISOString())}>Cannot approach</button></div>
+      </fieldset></form>}
+      {!endRequestedAt && activeVisit.stage === 'entering' && <div className="field-detail">
+        <p>Capture detailed salon qualification in the existing form while you speak to the salon. Finish the visit after you step outside.</p>
+        <button className="btn primary" type="button" onClick={() => setEndRequestedAt(new Date().toISOString())}>Step out and wrap up</button>
+      </div>}
       {endRequestedAt && <form className="form field-detail" onSubmit={finishVisit}><fieldset disabled={busy}>
         <label>Contact name (optional)<input name="contact" defaultValue={previousContact || visitSalon?.owner || ''} maxLength={100}/></label>
+        <div className="form-grid">
+          <label>Contact role<select name="contactRole" defaultValue={activeVisit.contactRole || ''}><option value="">Unknown</option><option>Receptionist</option><option>Manager</option><option>Owner</option><option>Stylist</option><option>Other</option></select></label>
+          <label>Decision-maker status<select name="decisionMaker" defaultValue={activeVisit.decisionMaker || ''}><option value="">Not known</option><option>Present and attentive</option><option>Present but busy</option><option>Not present</option><option>Called away</option></select></label>
+        </div>
         <label>Visit outcome<select required value={outcome} onChange={event => setOutcome(event.target.value)}>
           <option value="">Choose outcome</option>
           {visitOutcomes.map(value => <option key={value}>{value}</option>)}
@@ -401,7 +457,9 @@ export function SalesField({ rep, today, now, field, salons, saveField, navigate
         {followupOutcomes.includes(outcome) && <div className="form-grid">
           <label>Next action<input name="nextAction" required maxLength={140}/></label>
           <label>Follow-up date<input name="nextDate" type="date" required min={today}/></label>
+          <label>Purpose of next contact<select name="nextPurpose" required defaultValue=""><option value="" disabled>Choose purpose</option><option>Decision-maker discussion</option><option>Demo</option><option>Trial</option><option>Training</option><option>Payment follow-up</option><option>Revisit</option><option>Call follow-up</option></select></label>
         </div>}
+        <label>Lead temperature<select name="leadTemperature" defaultValue={activeVisit.leadTemperature || ''}><option value="">Not rated</option><option>Hot</option><option>Warm</option><option>Cold</option></select></label>
         <label>Visit note (optional)<input name="note" maxLength={300}/></label>
         <label>Photo proof (optional)<input name="proof" type="file" accept="image/jpeg,image/png,image/webp"/></label>
         <small className="field-muted">One JPEG, PNG or WebP up to 12 MB. Use a sample image.</small>
@@ -447,9 +505,18 @@ function VisitDetails({ visit }) {
     <strong>{visit.name}</strong>
     <p>{visit.area || visit.city} · {visit.outcome || 'In progress'}
       {visit.end && ' · ' + formatDuration(Date.parse(visit.end) - Date.parse(visit.start)) + ' on site'}</p>
+    {visit.stage && !visit.end && <p>Stage · {visitStages[visit.stage] || visit.stage}</p>}
+    {visit.prePlanning && <p>Pre-planning · {[
+      visit.prePlanning.rating && visit.prePlanning.rating + ' ★',
+      visit.prePlanning.reviews && visit.prePlanning.reviews + ' reviews',
+      visit.prePlanning.rush,
+    ].filter(Boolean).join(' · ') || 'No observations recorded'}{visit.prePlanning.observation ? ' · ' + visit.prePlanning.observation : ''}</p>}
     {visit.contact && <p>Contact · {visit.contact}</p>}
+    {visit.contactRole && <p>Role · {visit.contactRole}</p>}
+    {visit.decisionMaker && <p>Decision-maker · {visit.decisionMaker}</p>}
+    {visit.leadTemperature && <p>Lead temperature · {visit.leadTemperature}</p>}
     {visit.note && <p>{visit.note}</p>}
-    {visit.nextDate && <p>{visit.nextDate} · {visit.nextAction}</p>}
+    {visit.nextDate && <p>{visit.nextDate} · {visit.nextPurpose ? visit.nextPurpose + ' · ' : ''}{visit.nextAction}</p>}
     {visit.photoId && <VisitProof key={visit.photoId} id={visit.photoId}/>}
     {visit.point && <a className="field-link" target="_blank" rel="noreferrer" href={googleLocationUrl(visit.point)}>
       <Navigation size={14}/> Open in Google Maps (±{Math.round(visit.point.accuracy)} m)
