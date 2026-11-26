@@ -36,6 +36,8 @@
 .field-work [role="alert"] { color: #a53b31; }
 .field-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .field-detail { display: grid; gap: 7px; margin-top: 12px; }
+.field-history-card { margin-top: 12px; padding: 11px 12px; border-left: 3px solid var(--field-accent); background: #f3faf7; }
+.field-history-card p { margin: 4px 0 0; color: var(--field-muted); font-size: 13px; }
 .field-destination { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .field-console { background: #fff; border: 1px solid var(--field-line); border-radius: 12px; overflow: hidden; }
 .field-console-header { padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
