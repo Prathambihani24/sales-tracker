@@ -1,6 +1,7 @@
 export const fieldStorageKey = 'unque-field-work-v1';
 export const visitOutcomes = [
-  'Salon closed', 'Owner unavailable', 'Spoke to owner', 'Demo booked', 'Not interested',
+  'Salon closed', 'Too busy to approach', 'Decision-maker unavailable',
+  'Spoke to decision-maker', 'Demo booked', 'Needs time', 'Not interested',
 ];
 
 export function fieldDate(value = Date.now()) {
