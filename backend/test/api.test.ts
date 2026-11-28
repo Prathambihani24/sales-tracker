@@ -6,7 +6,7 @@ import { MongoClient } from 'mongodb';
 import { buildApp } from '../src/app.js';
 
 test('MongoDB persistence, role boundaries, visit lifecycle and attendance guards', async () => {
-  const mongod = await MongoMemoryServer.create();
+  const mongod = await MongoMemoryServer.create({ instance: { args: ['--nounixsocket'] } });
   const client = await new MongoClient(mongod.getUri()).connect();
   const db = client.db('tracker_test');
   const app = await buildApp(db, { jwtSecret: 'test-only-secret-with-more-than-32-characters', googleClientId: 'test-client', webOrigin: 'http://localhost:5173' });
@@ -25,6 +25,15 @@ test('MongoDB persistence, role boundaries, visit lifecycle and attendance guard
     assert.equal((await call('POST', '/api/team', admin, { email: 'outside@gmail.com', name: 'Outside', role: 'admin' })).statusCode, 400);
     const salon = (await call('POST', '/api/salons', admin, { name: 'Test Salon', city: 'Pune', area: 'Baner', assignedTo: repId })).json();
     assert.ok(salon._id);
+    const profile = { chairs: 3, rating: 3.5, reviews: 100, software: null };
+    assert.equal((await call('PATCH', `/api/salons/${salon._id}/profile`, other, profile)).statusCode, 404);
+    assert.equal((await call('GET', `/api/salons/${salon._id}`, other)).statusCode, 404);
+    assert.equal((await call('PATCH', `/api/salons/${salon._id}/profile`, rep, { ...profile, rating: 6 })).statusCode, 400);
+    assert.equal((await call('PATCH', `/api/salons/${salon._id}/profile`, rep, profile)).json().icp, 'Qualified ICP');
+    assert.deepEqual((await call('GET', '/api/dashboard/company', admin)).json().icp, { qualified: 1, outside: 0, needsProfiling: 0 });
+    assert.equal((await call('PATCH', `/api/salons/${salon._id}/profile`, rep, { ...profile, chairs: 2 })).json().icp, 'Outside criteria');
+    assert.equal((await call('PATCH', `/api/salons/${salon._id}/profile`, rep, { ...profile, chairs: null })).json().icp, 'Needs profiling');
+    assert.deepEqual((await call('GET', '/api/dashboard/company', admin)).json().icp, { qualified: 0, outside: 0, needsProfiling: 1 });
     assert.equal((await call('GET', '/api/salons', other)).json().length, 0);
     assert.equal((await call('POST', '/api/visits/start', rep, { salonId: salon._id })).statusCode, 409);
     const shift = (await call('POST', '/api/attendance/start', rep, {})).json();
@@ -52,6 +61,12 @@ test('MongoDB persistence, role boundaries, visit lifecycle and attendance guard
     assert.equal((await call('POST', `/api/attendance/${shift._id}/resume`, rep)).statusCode, 200);
     assert.equal((await call('POST', `/api/attendance/${shift._id}/end`, rep)).statusCode, 200);
     assert.equal(await db.collection('visits').countDocuments(), 1);
+    assert.equal((await call('PATCH', `/api/salons/${salon._id}/assignment`, admin, { assignedTo: otherId })).statusCode, 200);
+    assert.equal((await call('GET', `/api/salons/${salon._id}`, rep)).statusCode, 404);
+    const inherited = (await call('GET', `/api/salons/${salon._id}`, other)).json();
+    assert.equal(inherited.visits.length, 1);
+    assert.equal(inherited.visits[0].userId, repId);
+    assert.equal(inherited.salon.assignments.length, 2);
     await db.collection('users').updateOne({ _id: repId as any }, { $set: { active: false } });
     assert.equal((await call('GET', '/api/me', rep)).statusCode, 401);
   } finally { await app.close(); await client.close(); await mongod.stop(); }
