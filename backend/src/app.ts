@@ -75,11 +75,30 @@ export async function buildApp(db: Db, config: Config) {
     await users.insertOne(record); return record;
   });
   app.get('/api/salons', async req => { const u = await identity(req); return salons.find(u.role === 'admin' ? {} : { assignedTo: u.sub }).limit(200).toArray(); });
+  app.get('/api/salons/:id', async req => {
+    const u = await identity(req); const salonId = id.parse((req.params as any).id);
+    const salon = await salonFor(salonId, u);
+    // Assigned associates receive company history, including earlier associates' visits.
+    const history = await visits.find({ salonId }).sort({ start: -1 }).limit(200).toArray();
+    return { salon, visits: history };
+  });
+  app.patch('/api/salons/:id/profile', async req => {
+    const u = await identity(req); const salonId = id.parse((req.params as any).id);
+    await salonFor(salonId, u);
+    // Full profile replacement: null means unknown, never an invented zero.
+    const profile = z.object({ chairs: z.number().int().min(0).max(1000).nullable(), rating: z.number().min(0).max(5).nullable(), reviews: z.number().int().nonnegative().nullable(), software: z.string().trim().max(200).nullable() }).strict().parse(req.body);
+    const icp = profile.chairs === null || profile.rating === null || profile.reviews === null
+      ? 'Needs profiling'
+      : profile.chairs >= 3 && profile.rating >= 3.5 && profile.reviews >= 100 ? 'Qualified ICP' : 'Outside criteria';
+    const result = await salons.updateOne({ _id: salonId, ...(u.role === 'admin' ? {} : { assignedTo: u.sub }) }, { $set: { profile, icp, profileUpdatedAt: now(), profileUpdatedBy: u.sub } });
+    if (!result.matchedCount) fail(409, 'Assignment changed; reload');
+    return { profile, icp };
+  });
   app.post('/api/salons', async req => {
     const u = await admin(req);
     const data = z.object({ name: text, city: text, area: text, assignedTo: id }).strict().parse(req.body);
     if (!await users.findOne({ _id: data.assignedTo, active: true })) fail(400, 'Assignee not active');
-    const record = { _id: randomUUID(), ...data, createdAt: now(), createdBy: u.sub, assignments: [{ userId: data.assignedTo, by: u.sub, at: now() }] };
+    const record = { _id: randomUUID(), ...data, icp: 'Needs profiling', createdAt: now(), createdBy: u.sub, assignments: [{ userId: data.assignedTo, by: u.sub, at: now() }] };
     await salons.insertOne(record); return record;
   });
   app.patch('/api/salons/:id/assignment', async req => {
@@ -142,7 +161,12 @@ export async function buildApp(db: Db, config: Config) {
   });
   app.get('/api/dashboard/company', async req => {
     await admin(req);
-    return { salons: await salons.countDocuments(), activeAssociates: await users.countDocuments({ active: true, role: 'sales' }), onDuty: await shifts.countDocuments({ status: 'open' }), completedVisits: await visits.countDocuments({ status: 'closed' }), pendingFollowups: await visits.countDocuments({ followupStatus: 'pending' }) };
+    const [total, qualified, outside, activeAssociates, onDuty, completedVisits, pendingFollowups] = await Promise.all([
+      salons.countDocuments(), salons.countDocuments({ icp: 'Qualified ICP' }), salons.countDocuments({ icp: 'Outside criteria' }),
+      users.countDocuments({ active: true, role: 'sales' }), shifts.countDocuments({ status: 'open' }),
+      visits.countDocuments({ status: 'closed' }), visits.countDocuments({ followupStatus: 'pending' }),
+    ]);
+    return { salons: total, icp: { qualified, outside, needsProfiling: total - qualified - outside }, activeAssociates, onDuty, completedVisits, pendingFollowups };
   });
   return app;
 }
