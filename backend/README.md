@@ -20,6 +20,8 @@ Google Identity Services supplies a credential to `POST /api/auth/google` as `{ 
 | POST /api/auth/google; GET /api/me | Google credential exchange and identity |
 | GET/POST /api/team | Admin account directory and provisioning |
 | GET/POST /api/salons | Assigned salon list; admin creation |
+| GET /api/salons/:id | Salon profile and company visit history for its assigned associate/admin |
+| PATCH /api/salons/:id/profile | Persist chairs, rating, reviews, software and computed ICP |
 | PATCH /api/salons/:id/assignment | Admin reassignment with history |
 | GET /api/attendance; POST /api/attendance/start | Shift list and clock in |
 | POST /api/attendance/:id/break, /resume, /end | Breaks, resume, clock out |
@@ -31,12 +33,17 @@ Google Identity Services supplies a credential to `POST /api/auth/google` as `{ 
 
 Unique partial indexes prevent duplicate open shifts/visits. Follow-up details are embedded in the visit completion write to avoid losing the commitment if another write fails. Server timestamps are UTC; render them in Asia/Kolkata. GPS is optional; missing data is never replaced with zero.
 
+ICP is computed on the server from chairs ≥3, Google rating ≥3.5 and reviews ≥100. Null values yield “Needs profiling”; sales temperature is kept separate. Admin dashboard counts unique salon records by ICP category. Profile writes include the editing user and timestamp. Reassigned associates can read the salon's previous visit history without changing the original visit attribution.
+
+## Verification
+
+`npm run build` and `npm test` pass in this workspace. The real MongoDB test uses `--nounixsocket`, avoiding the workspace restriction that blocked its original startup. Integration checks cover ownership restrictions, ICP thresholds/unknowns, admin counts, reassignment history, visit stages, duplicate open records, follow-ups, breaks and clock-out guards. Live Google verification and frontend-to-API operation still need company configuration.
+
 ## Before production
 
 - Connect React login and field mutations, including session expiry/error handling. Do not automatically upload the existing sample/browser records.
 - Supply company MongoDB and Google OAuth settings through the hosting secret manager. Live Google authentication has not been tested without these credentials.
-- Run `npm test` in an environment that permits MongoDB to start. In this workspace MongoDB exits with `open: Operation not permitted`; TypeScript and contract tests can run independently.
 - shortcut: cross-document start/assignment/clock-out checks are not transactionally serialized. Before multi-user production use, implement and test MongoDB replica-set transactions with a shared per-user/salon lock/version write to prevent concurrent start vs clock-out or reassignment races.
 - shortcut: list endpoints cap results at 200; add cursor pagination before larger team rollout.
-- Still pending: photo/audio storage, ICP qualification persistence, route telemetry/distance, scheduled notifications, targets/reports, and demo/trial/payment workflows. Counts here are all-time, not date-filtered reports.
+- Still pending: photo/audio storage, full qualification questionnaire, route telemetry/distance, scheduled notifications, targets/reports, and demo/trial/payment workflows. Counts here are all-time, not date-filtered reports.
 - No changes have been deployed to the public tracker by this backend slice.
