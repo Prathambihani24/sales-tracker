@@ -1,0 +1,42 @@
+# UnQue Sales Tracker API — first backend slice
+
+Node.js (22+), Fastify 5, TypeScript, MongoDB. This is a separate API in the existing sales tracker repository. The deployed React UI still uses its browser demo store and is **not connected** to this API yet.
+
+## Run
+
+1. `npm ci` in `backend/`.
+2. Copy `.env.example` to `.env`; configure MongoDB, a random JWT secret, Google web client ID and the exact frontend origin. Never commit secrets.
+3. `npm run bootstrap-admin -- your.admin@unque.me` using the company-approved first admin email.
+4. `npm run build && npm start` (default port 3001).
+5. `npm test` uses disposable MongoDB, never the production database. `npm run test:contracts` runs the permission contract checks without a MongoDB process.
+
+Google Identity Services supplies a credential to `POST /api/auth/google` as `{ "credential": "GOOGLE_ID_TOKEN" }`. The API checks signature, audience, verified email, hosted domain and an enabled account in MongoDB. Send the returned one-hour token as `Authorization: Bearer TOKEN`. Keep tokens in memory when connecting the UI. Roles come from MongoDB on every request; there is no public signup, demo password or client-controlled role.
+
+## Implemented endpoints
+
+| Endpoint | Purpose |
+| --- | --- |
+| GET /health | Database readiness |
+| POST /api/auth/google; GET /api/me | Google credential exchange and identity |
+| GET/POST /api/team | Admin account directory and provisioning |
+| GET/POST /api/salons | Assigned salon list; admin creation |
+| PATCH /api/salons/:id/assignment | Admin reassignment with history |
+| GET /api/attendance; POST /api/attendance/start | Shift list and clock in |
+| POST /api/attendance/:id/break, /resume, /end | Breaks, resume, clock out |
+| GET /api/visits; POST /api/visits/start | Visit history and travel start |
+| PATCH /api/visits/:id/stage | Travel → pre-planning → entering |
+| POST /api/visits/:id/end | Outcome, contact, decision maker, temperature and next action |
+| GET /api/follow-ups; PATCH /api/follow-ups/:id | Pending commitments and completion |
+| GET /api/dashboard/company | Admin counts from stored records |
+
+Unique partial indexes prevent duplicate open shifts/visits. Follow-up details are embedded in the visit completion write to avoid losing the commitment if another write fails. Server timestamps are UTC; render them in Asia/Kolkata. GPS is optional; missing data is never replaced with zero.
+
+## Before production
+
+- Connect React login and field mutations, including session expiry/error handling. Do not automatically upload the existing sample/browser records.
+- Supply company MongoDB and Google OAuth settings through the hosting secret manager. Live Google authentication has not been tested without these credentials.
+- Run `npm test` in an environment that permits MongoDB to start. In this workspace MongoDB exits with `open: Operation not permitted`; TypeScript and contract tests can run independently.
+- shortcut: cross-document start/assignment/clock-out checks are not transactionally serialized. Before multi-user production use, implement and test MongoDB replica-set transactions with a shared per-user/salon lock/version write to prevent concurrent start vs clock-out or reassignment races.
+- shortcut: list endpoints cap results at 200; add cursor pagination before larger team rollout.
+- Still pending: photo/audio storage, ICP qualification persistence, route telemetry/distance, scheduled notifications, targets/reports, and demo/trial/payment workflows. Counts here are all-time, not date-filtered reports.
+- No changes have been deployed to the public tracker by this backend slice.
