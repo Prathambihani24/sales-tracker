@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { MongoClient } from 'mongodb';
 import { buildApp } from '../src/app.js';
 
 test('MongoDB persistence, role boundaries, visit lifecycle and attendance guards', async () => {
-  const mongod = await MongoMemoryServer.create({ instance: { args: ['--nounixsocket'] } });
+  const mongod = await MongoMemoryReplSet.create({ replSet: { count: 1 }, instanceOpts: [{ args: ['--nounixsocket'] }] });
   const client = await new MongoClient(mongod.getUri()).connect();
   const db = client.db('tracker_test');
   const app = await buildApp(db, { jwtSecret: 'test-only-secret-with-more-than-32-characters', googleClientId: 'test-client', webOrigin: 'http://localhost:5173' });
@@ -80,6 +80,21 @@ test('MongoDB persistence, role boundaries, visit lifecycle and attendance guard
     assert.equal(inherited.visits.length, 1);
     assert.equal(inherited.visits[0].userId, repId);
     assert.equal(inherited.salon.assignments.length, 2);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const concurrentShift = (await call('POST', '/api/attendance/start', other, {})).json();
+      const [start, end] = await Promise.all([
+        call('POST', '/api/visits/start', other, { salonId: salon._id }),
+        call('POST', `/api/attendance/${concurrentShift._id}/end`, other),
+      ]);
+      assert.deepEqual([start.statusCode, end.statusCode].sort(), [200, 409]);
+      const live = await db.collection('visits').findOne({ userId: otherId, status: 'open' });
+      if (live) {
+        assert.ok(await db.collection('shifts').findOne({ userId: otherId, status: 'open', mode: 'working' }));
+        assert.equal((await call('PATCH', `/api/salons/${salon._id}/assignment`, admin, { assignedTo: repId })).statusCode, 409);
+        await call('POST', `/api/visits/${live._id}/end`, other, { outcome:'Salon closed', contactRole:'Unknown', decisionMaker:'Not known', leadTemperature:'Not rated' });
+        assert.equal((await call('POST', `/api/attendance/${concurrentShift._id}/end`, other)).statusCode, 200);
+      }
+    }
     await db.collection('users').updateOne({ _id: repId as any }, { $set: { active: false } });
     assert.equal((await call('GET', '/api/me', rep)).statusCode, 401);
   } finally { await app.close(); await client.close(); await mongod.stop(); }
