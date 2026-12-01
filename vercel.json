@@ -1,0 +1,10 @@
+{
+  "installCommand": "npm ci && npm --prefix backend ci",
+  "buildCommand": "npm run build && npm --prefix backend run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "/api?_route=:path*" },
+    { "source": "/workspace", "destination": "/index.html" },
+    { "source": "/demo", "destination": "/index.html" }
+  ]
+}
