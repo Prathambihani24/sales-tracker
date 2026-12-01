@@ -1,6 +1,6 @@
 # UnQue Sales Tracker API — first backend slice
 
-Node.js (22+), Fastify 5, TypeScript, MongoDB. This is a separate API in the existing sales tracker repository. The deployed React UI still uses its browser demo store and is **not connected** to this API yet.
+Node.js (22+), Fastify 5, TypeScript, MongoDB. The existing root page remains the browser demo. A separate `/workspace` UI connects to the API for Google login, role-specific dashboards, attendance, visit stages, qualification, assignment, salon history and follow-up resolution. Production verification requires company credentials.
 
 ## Run
 
@@ -42,12 +42,11 @@ ICP is computed on the server from chairs ≥3, Google rating ≥3.5 and reviews
 
 ## Before production
 
-Attendance mutations use revision checks to reject stale concurrent updates, including repeated break requests. This protects a shift document; the cross-document races below still require transaction work. Personal dashboard counts are all-time and scoped to the authenticated user, with overdue follow-ups evaluated at request time.
+Attendance mutations use revision checks to reject stale updates. MongoDB transactions with shared user/salon revision writes serialize visit start against clock-out, break and reassignment across server instances. A MongoDB replica set or Atlas deployment is required. Tests run against a disposable one-node replica set, including simultaneous visit-start/clock-out attempts. Personal dashboard counts are all-time and scoped to the authenticated user.
 
-- Connect React login and field mutations, including session expiry/error handling. Do not automatically upload the existing sample/browser records.
+- Verify `/workspace` with real company Google accounts and MongoDB. Sessions remain in memory; reloading requires sign-in. No existing browser/sample records are uploaded.
 - Supply company MongoDB and Google OAuth settings through the hosting secret manager. Live Google authentication has not been tested without these credentials.
-- shortcut: cross-document start/assignment/clock-out checks are not transactionally serialized. Before multi-user production use, implement and test MongoDB replica-set transactions with a shared per-user/salon lock/version write to prevent concurrent start vs clock-out or reassignment races.
 - shortcut: list endpoints cap results at 200; add cursor pagination before larger team rollout.
 - Still pending: photo/audio storage, full qualification questionnaire, route telemetry/distance, scheduled notifications, targets/reports, and demo/trial/payment workflows. Counts here are all-time, not date-filtered reports.
-- No changes have been deployed to the public tracker by this backend slice.
+- Vercel uses `api/index.ts` and `vercel.json` to deploy the same-origin API. `/api/config` exposes only readiness, missing key names and the public Google client ID. Unconfigured data endpoints return 503; no demo authentication bypass is available.
 
