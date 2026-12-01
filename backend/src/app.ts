@@ -6,6 +6,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { Db, type ClientSession } from 'mongodb';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { registerCampaigns } from './campaigns.js';
 
 type Identity = { sub: string; email: string; role: 'admin' | 'sales' };
 type RecordDoc = { _id: string; [key: string]: any };
@@ -197,6 +198,7 @@ export async function buildApp(db: Db, config: Config) {
     ]);
     return { salons: total, icp: { qualified, outside, needsProfiling: total - qualified - outside }, activeAssociates, onDuty, completedVisits, pendingFollowups };
   });
+  await registerCampaigns(app, db, identity);
   return app;
 }
 
