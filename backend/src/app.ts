@@ -67,6 +67,18 @@ export async function buildApp(db: Db, config: Config) {
     return { token: app.jwt.sign({ sub: u!._id, email, role: u!.role }), user: { id: u!._id, email, name: u!.name, role: u!.role } };
   });
   app.get('/api/me', async req => identity(req));
+  app.get('/api/dashboard/me', async req => {
+    const u = await identity(req);
+    const userId = u.sub;
+    const time = now();
+    const [assignedSalons, completedVisits, pendingFollowups, overdueFollowups, activeShift, activeVisit] = await Promise.all([
+      salons.countDocuments({ assignedTo: userId }), visits.countDocuments({ userId, status: 'closed' }),
+      visits.countDocuments({ userId, followupStatus: 'pending' }),
+      visits.countDocuments({ userId, followupStatus: 'pending', dueAt: { $lt: time } }),
+      shifts.findOne({ userId, status: 'open' }), visits.findOne({ userId, status: 'open' }),
+    ]);
+    return { assignedSalons, completedVisits, pendingFollowups, overdueFollowups, activeShift, activeVisit };
+  });
   app.get('/api/team', async req => { await admin(req); return users.find({}, { projection: { _id: 1, email: 1, name: 1, role: 1, active: 1 } }).limit(200).toArray(); });
   app.post('/api/team', async req => {
     await admin(req);
@@ -113,7 +125,7 @@ export async function buildApp(db: Db, config: Config) {
   app.get('/api/attendance', async req => { const u = await identity(req); return shifts.find(u.role === 'admin' ? {} : { userId: u.sub }).sort({ start: -1 }).limit(200).toArray(); });
   app.post('/api/attendance/start', async req => {
     const u = await identity(req); const data = z.object({ location }).strict().parse(req.body || {});
-    const record = { _id: randomUUID(), userId: u.sub, status: 'open', mode: 'working', start: now(), breaks: [], ...data };
+    const record = { _id: randomUUID(), userId: u.sub, status: 'open', mode: 'working', start: now(), breaks: [], revision: 0, ...data };
     await shifts.insertOne(record); return record;
   });
   app.post('/api/attendance/:id/:action', async req => {
@@ -126,7 +138,7 @@ export async function buildApp(db: Db, config: Config) {
     const breaks = [...shift!.breaks];
     if (p.action === 'break') breaks.push({ start: time });
     else if (shift!.mode === 'break') breaks[breaks.length - 1] = { ...breaks.at(-1), end: time };
-    const result = await shifts.updateOne({ _id: p.id, status: 'open', mode: shift!.mode }, { $set: { breaks, mode: p.action === 'break' ? 'break' : 'working', ...(p.action === 'end' ? { status: 'closed', end: time } : {}) } });
+    const result = await shifts.updateOne({ _id: p.id, status: 'open', mode: shift!.mode, revision: shift!.revision ?? { $exists: false } }, { $inc: { revision: 1 }, $set: { breaks, mode: p.action === 'break' ? 'break' : 'working', ...(p.action === 'end' ? { status: 'closed', end: time } : {}) } });
     if (!result.matchedCount) fail(409, 'Shift changed; reload'); return { ok: true };
   });
   app.get('/api/visits', async req => { const u = await identity(req); return visits.find(u.role === 'admin' ? {} : { userId: u.sub }).sort({ start: -1 }).limit(200).toArray(); });
@@ -170,3 +182,4 @@ export async function buildApp(db: Db, config: Config) {
   });
   return app;
 }
+
