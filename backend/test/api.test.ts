@@ -56,10 +56,23 @@ test('MongoDB persistence, role boundaries, visit lifecycle and attendance guard
     assert.equal((await call('GET', '/api/follow-ups', rep)).json().length, 1);
     assert.equal((await call('GET', '/api/follow-ups', other)).json().length, 0);
     assert.equal((await call('GET', '/api/dashboard/company', admin)).json().completedVisits, 1);
-    assert.equal((await call('POST', `/api/attendance/${shift._id}/break`, rep)).statusCode, 200);
+    const mine = (await call('GET', '/api/dashboard/me', rep)).json();
+    assert.equal(mine.assignedSalons, 1);
+    assert.equal(mine.completedVisits, 1);
+    assert.equal(mine.pendingFollowups, 1);
+    assert.equal(mine.activeShift._id, shift._id);
+    assert.equal(mine.activeVisit, null);
+    assert.equal((await call('GET', '/api/dashboard/me', other)).json().completedVisits, 0);
+    const racingBreaks = await Promise.all([
+      call('POST', `/api/attendance/${shift._id}/break`, rep),
+      call('POST', `/api/attendance/${shift._id}/break`, rep),
+    ]);
+    assert.deepEqual(racingBreaks.map(r => r.statusCode).sort(), [200, 409]);
+    assert.equal((await call('GET', '/api/attendance', rep)).json()[0].breaks.length, 1);
     assert.equal((await call('POST', '/api/visits/start', rep, { salonId: salon._id })).statusCode, 409);
     assert.equal((await call('POST', `/api/attendance/${shift._id}/resume`, rep)).statusCode, 200);
     assert.equal((await call('POST', `/api/attendance/${shift._id}/end`, rep)).statusCode, 200);
+    assert.equal((await call('GET', '/api/dashboard/me', rep)).json().activeShift, null);
     assert.equal(await db.collection('visits').countDocuments(), 1);
     assert.equal((await call('PATCH', `/api/salons/${salon._id}/assignment`, admin, { assignedTo: otherId })).statusCode, 200);
     assert.equal((await call('GET', `/api/salons/${salon._id}`, rep)).statusCode, 404);
@@ -71,3 +84,4 @@ test('MongoDB persistence, role boundaries, visit lifecycle and attendance guard
     assert.equal((await call('GET', '/api/me', rep)).statusCode, 401);
   } finally { await app.close(); await client.close(); await mongod.stop(); }
 });
+
