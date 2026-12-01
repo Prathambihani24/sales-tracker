@@ -18,6 +18,7 @@ Google Identity Services supplies a credential to `POST /api/auth/google` as `{ 
 | --- | --- |
 | GET /health | Database readiness |
 | POST /api/auth/google; GET /api/me | Google credential exchange and identity |
+| GET /api/dashboard/me | Own assigned salons, completed visits, pending/overdue follow-ups and active shift/visit |
 | GET/POST /api/team | Admin account directory and provisioning |
 | GET/POST /api/salons | Assigned salon list; admin creation |
 | GET /api/salons/:id | Salon profile and company visit history for its assigned associate/admin |
@@ -41,9 +42,12 @@ ICP is computed on the server from chairs ≥3, Google rating ≥3.5 and reviews
 
 ## Before production
 
+Attendance mutations use revision checks to reject stale concurrent updates, including repeated break requests. This protects a shift document; the cross-document races below still require transaction work. Personal dashboard counts are all-time and scoped to the authenticated user, with overdue follow-ups evaluated at request time.
+
 - Connect React login and field mutations, including session expiry/error handling. Do not automatically upload the existing sample/browser records.
 - Supply company MongoDB and Google OAuth settings through the hosting secret manager. Live Google authentication has not been tested without these credentials.
 - shortcut: cross-document start/assignment/clock-out checks are not transactionally serialized. Before multi-user production use, implement and test MongoDB replica-set transactions with a shared per-user/salon lock/version write to prevent concurrent start vs clock-out or reassignment races.
 - shortcut: list endpoints cap results at 200; add cursor pagination before larger team rollout.
 - Still pending: photo/audio storage, full qualification questionnaire, route telemetry/distance, scheduled notifications, targets/reports, and demo/trial/payment workflows. Counts here are all-time, not date-filtered reports.
 - No changes have been deployed to the public tracker by this backend slice.
+
