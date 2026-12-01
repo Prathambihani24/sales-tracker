@@ -3,7 +3,7 @@ import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
 import rateLimit from '@fastify/rate-limit';
 import { OAuth2Client } from 'google-auth-library';
-import { Db } from 'mongodb';
+import { Db, type ClientSession } from 'mongodb';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
@@ -28,6 +28,17 @@ export async function buildApp(db: Db, config: Config) {
   const salons = db.collection<RecordDoc>('salons');
   const shifts = db.collection<RecordDoc>('shifts');
   const visits = db.collection<RecordDoc>('visits');
+  // Shared writes serialize cross-document checks across requests and server instances.
+  async function activityTransaction<T>(userId: string | null, salonId: string | null, work: (session: ClientSession) => Promise<T>): Promise<T> {
+    const session = db.client.startSession();
+    try {
+      return await session.withTransaction(async () => {
+        if (userId) await users.updateOne({ _id: userId }, { $inc: { activityRevision: 1 } }, { session });
+        if (salonId) await salons.updateOne({ _id: salonId }, { $inc: { activityRevision: 1 } }, { session });
+        return work(session);
+      });
+    } finally { await session.endSession(); }
+  }
   await Promise.all([
     users.createIndex({ email: 1 }, { unique: true }),
     salons.createIndex({ name: 1, city: 1, area: 1 }, { unique: true }),
@@ -48,8 +59,8 @@ export async function buildApp(db: Db, config: Config) {
     return { sub: user!._id, email: user!.email, role: user!.role };
   };
   const admin = async (req: any) => { const u = await identity(req); if (u.role !== 'admin') fail(403, 'Admin required'); return u; };
-  const salonFor = async (salonId: string, u: Identity) => {
-    const s = await salons.findOne({ _id: salonId, ...(u.role === 'admin' ? {} : { assignedTo: u.sub }) });
+  const salonFor = async (salonId: string, u: Identity, session?: ClientSession) => {
+    const s = await salons.findOne({ _id: salonId, ...(u.role === 'admin' ? {} : { assignedTo: u.sub }) }, { session });
     if (!s) fail(404, 'Salon not found');
     return s!;
   };
@@ -117,10 +128,12 @@ export async function buildApp(db: Db, config: Config) {
     const u = await admin(req); const salonId = id.parse((req.params as any).id);
     const { assignedTo } = z.object({ assignedTo: id }).strict().parse(req.body);
     if (!await users.findOne({ _id: assignedTo, active: true })) fail(400, 'Assignee not active');
+    return activityTransaction(null, salonId, async session => {
     // Resolve open visits before handing the salon to another associate.
-    if (await visits.findOne({ salonId, status: 'open' })) fail(409, 'Salon has an active visit');
-    const result = await salons.updateOne({ _id: salonId }, { $set: { assignedTo }, $push: { assignments: { userId: assignedTo, by: u.sub, at: now() } } } as any);
+    if (await visits.findOne({ salonId, status: 'open' }, { session })) fail(409, 'Salon has an active visit');
+    const result = await salons.updateOne({ _id: salonId }, { $set: { assignedTo }, $push: { assignments: { userId: assignedTo, by: u.sub, at: now() } } } as any, { session });
     if (!result.matchedCount) fail(404, 'Salon not found'); return { ok: true };
+    });
   });
   app.get('/api/attendance', async req => { const u = await identity(req); return shifts.find(u.role === 'admin' ? {} : { userId: u.sub }).sort({ start: -1 }).limit(200).toArray(); });
   app.post('/api/attendance/start', async req => {
@@ -130,24 +143,28 @@ export async function buildApp(db: Db, config: Config) {
   });
   app.post('/api/attendance/:id/:action', async req => {
     const u = await identity(req); const p = z.object({ id, action: z.enum(['break', 'resume', 'end']) }).parse(req.params);
-    const shift = await shifts.findOne({ _id: p.id, userId: u.sub, status: 'open' });
+    return activityTransaction(u.sub, null, async session => {
+    const shift = await shifts.findOne({ _id: p.id, userId: u.sub, status: 'open' }, { session });
     if (!shift) fail(404, 'Open shift not found');
-    if (await visits.findOne({ userId: u.sub, status: 'open' })) fail(409, 'Finish active visit first');
+    if (await visits.findOne({ userId: u.sub, status: 'open' }, { session })) fail(409, 'Finish active visit first');
     const time = now();
     if (p.action === 'break' && shift!.mode !== 'working' || p.action === 'resume' && shift!.mode !== 'break') fail(409, 'Invalid break transition');
     const breaks = [...shift!.breaks];
     if (p.action === 'break') breaks.push({ start: time });
     else if (shift!.mode === 'break') breaks[breaks.length - 1] = { ...breaks.at(-1), end: time };
-    const result = await shifts.updateOne({ _id: p.id, status: 'open', mode: shift!.mode, revision: shift!.revision ?? { $exists: false } }, { $inc: { revision: 1 }, $set: { breaks, mode: p.action === 'break' ? 'break' : 'working', ...(p.action === 'end' ? { status: 'closed', end: time } : {}) } });
+    const result = await shifts.updateOne({ _id: p.id, status: 'open', mode: shift!.mode, revision: shift!.revision ?? { $exists: false } }, { $inc: { revision: 1 }, $set: { breaks, mode: p.action === 'break' ? 'break' : 'working', ...(p.action === 'end' ? { status: 'closed', end: time } : {}) } }, { session });
     if (!result.matchedCount) fail(409, 'Shift changed; reload'); return { ok: true };
+    });
   });
   app.get('/api/visits', async req => { const u = await identity(req); return visits.find(u.role === 'admin' ? {} : { userId: u.sub }).sort({ start: -1 }).limit(200).toArray(); });
   app.post('/api/visits/start', async req => {
     const u = await identity(req); const data = z.object({ salonId: id, location }).strict().parse(req.body);
-    await salonFor(data.salonId, u);
-    if (!await shifts.findOne({ userId: u.sub, status: 'open', mode: 'working' })) fail(409, 'Clock in and resume work first');
+    return activityTransaction(u.sub, data.salonId, async session => {
+    await salonFor(data.salonId, u, session);
+    if (!await shifts.findOne({ userId: u.sub, status: 'open', mode: 'working' }, { session })) fail(409, 'Clock in and resume work first');
     const record = { _id: randomUUID(), ...data, userId: u.sub, status: 'open', stage: 'travelling', start: now() };
-    await visits.insertOne(record); return record;
+    await visits.insertOne(record, { session }); return record;
+    });
   });
   app.patch('/api/visits/:id/stage', async req => {
     const u = await identity(req); const visitId = id.parse((req.params as any).id);
