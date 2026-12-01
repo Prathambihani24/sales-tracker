@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createApi } from './live-api.js';
 import './live.css';
+import CampaignWorkspace from './CampaignWorkspace.jsx';
 
 const outcomes = ['Salon closed', 'Too busy to approach', 'Decision-maker unavailable', 'Spoke to decision-maker', 'Demo booked', 'Needs time', 'Not interested'];
 const purposes = ['Decision-maker discussion', 'Demo', 'Trial', 'Training', 'Payment follow-up', 'Revisit', 'Call follow-up'];
@@ -16,6 +17,7 @@ export default function LiveWorkspace() {
   const [config, setConfig] = useState(null), [user, setUser] = useState(null), [data, setData] = useState(null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [selected, setSelected] = useState(null), [history, setHistory] = useState(null);
   const [outcome, setOutcome] = useState(''), [confirm, setConfirm] = useState(null);
+  const [view, setView] = useState('overview');
   const googleButton = useRef(null), clockDialog = useRef(null);
   useEffect(() => { if (confirm && clockDialog.current && !clockDialog.current.open) clockDialog.current.showModal(); }, [confirm]);
   const api = useMemo(() => createApi({ onExpired: () => { setUser(null); setData(null); setSelected(null); setHistory(null); } }), []);
@@ -65,8 +67,12 @@ export default function LiveWorkspace() {
       {config && !config.ready && <><p>Company workspace setup is incomplete. Ask the administrator to configure these settings:</p><ul>{config.missing.map(x => <li key={x}>{x}</li>)}</ul><p>Demo login does not provide access to company records.</p></>}
       {config?.ready && <><div ref={googleButton}/><p>Only enabled @unque.me Workspace accounts can sign in.</p></>}
     </section> : <>
-      <p>Signed in as {user.name || user.email} · {admin ? 'Administrator' : 'Sales associate'} <button disabled={busy} onClick={() => run(() => refresh())}>Refresh</button></p>
+      <p>Signed in as {user.name || user.email} · {admin ? 'Administrator' : 'Sales associate'} <button disabled={busy} onClick={() => run(() => refresh())}>Refresh field data</button></p>
+      <nav className="crm-nav" aria-label="Sales tracker">{[['overview','Dashboard'],['leads',admin?'Leads':'My leads'],...(admin?[['campaigns','Campaigns / Meta']]:[]),['demos','Upcoming demos'],['followups','Follow-ups'],['field','Field operations']].map(([id,label])=><button key={id} aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}</nav>
       {!data ? <section><p>Loading company records…</p><button disabled={busy} onClick={() => run(() => refresh())}>Retry</button></section> : <fieldset disabled={busy} className="live-content"><legend className="live-sr">Sales workspace controls</legend>
+      <CampaignWorkspace key={user.id} api={api} user={user} data={data} view={view} setView={setView} refreshField={refresh} onOffline={salon=>{setView('field');run(()=>openSalon(salon));}}/>
+      <div hidden={view!=='field' && view!=='followups'}>
+      <div hidden={view!=='field'}>
       <section><h2>{admin ? 'Company overview' : 'My overview'}</h2><div className="live-metrics">
         {Object.entries(admin ? { Salons: data.company.salons, 'Qualified ICP': data.company.icp.qualified, 'Needs profiling': data.company.icp.needsProfiling, 'On duty': data.company.onDuty, 'Completed visits': data.company.completedVisits } : { 'Assigned salons': data.mine.assignedSalons, 'Completed visits': data.mine.completedVisits, 'Pending follow-ups': data.mine.pendingFollowups, Overdue: data.mine.overdueFollowups }).map(([k,v]) => <div key={k}><span>{k}</span><strong>{v}</strong></div>)}
       </div></section>
@@ -90,8 +96,10 @@ export default function LiveWorkspace() {
         {admin && <form onSubmit={e=>{e.preventDefault();run(()=>mutate(`/salons/${selected._id}/assignment`,'PATCH',formData(e.currentTarget)));}}><label>Assigned associate<select name="assignedTo" defaultValue={history.salon.assignedTo}>{data.team.filter(u=>u.active).map(u=><option key={u._id} value={u._id}>{u.name||u.email}</option>)}</select></label><button>Save assignment</button></form>}
         <h3>Previous visits</h3>{history.visits.length===0 && <p>No previous visits.</p>}{history.visits.map(v=><article key={v._id}><strong>{v.outcome||v.stage}</strong><p>{when(v.start)} · {v.contactRole||'Contact not recorded'} · {v.decisionMaker||'Status unknown'}</p><p>{v.note}</p>{v.nextAction&&<p>Next: {v.nextAction} · {when(v.dueAt)} · {v.followupStatus}</p>}</article>)}
       </>}</section>}
+      </div>
       <section><h2>Pending follow-ups</h2>{!data.followups.length&&<p>No pending follow-ups.</p>}{data.followups.map(v=><article key={v._id}><h3>{salonName(v.salonId)}</h3><p>{v.nextAction} · {v.purpose} · {when(v.dueAt)}</p><form onSubmit={e=>{e.preventDefault();run(()=>mutate(`/follow-ups/${v._id}`,'PATCH',formData(e.currentTarget)));}}><Select label="Resolution" name="status" options={['completed','cancelled']}/><label>Completion or cancellation note<input name="note" required maxLength="1000"/></label><button>Save resolution</button></form></article>)}</section>
-      {admin&&<section><h2>Team and lead setup</h2><h3>Enable a company account</h3><form onSubmit={e=>{e.preventDefault();run(()=>mutate('/team','POST',formData(e.currentTarget)));}}><label>Name<input name="name" required/></label><label>UnQue email<input name="email" type="email" required/></label><Select label="Role" name="role" options={['sales','admin']}/><button>Enable account</button></form><h3>Add and assign a salon</h3><form onSubmit={e=>{e.preventDefault();run(()=>mutate('/salons','POST',formData(e.currentTarget)));}}>{['name','city','area'].map(k=><label key={k}>{k}<input name={k} required/></label>)}<label>Assign to<select name="assignedTo" required><option value="">Choose associate</option>{data.team.filter(u=>u.active).map(u=><option key={u._id} value={u._id}>{u.name||u.email}</option>)}</select></label><button>Create salon</button></form></section>}
+      {admin&&view==='field'&&<section><h2>Team and lead setup</h2><h3>Enable a company account</h3><form onSubmit={e=>{e.preventDefault();run(()=>mutate('/team','POST',formData(e.currentTarget)));}}><label>Name<input name="name" required/></label><label>UnQue email<input name="email" type="email" required/></label><Select label="Role" name="role" options={['sales','admin']}/><button>Enable account</button></form><h3>Add and assign a salon</h3><form onSubmit={e=>{e.preventDefault();run(()=>mutate('/salons','POST',formData(e.currentTarget)));}}>{['name','city','area'].map(k=><label key={k}>{k}<input name={k} required/></label>)}<label>Assign to<select name="assignedTo" required><option value="">Choose associate</option>{data.team.filter(u=>u.active).map(u=><option key={u._id} value={u._id}>{u.name||u.email}</option>)}</select></label><button>Create salon</button></form></section>}
+      </div>
       </fieldset>}
     </>}
   </main>;
