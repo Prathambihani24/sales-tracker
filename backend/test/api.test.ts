@@ -95,6 +95,43 @@ test('MongoDB persistence, role boundaries, visit lifecycle and attendance guard
         assert.equal((await call('POST', `/api/attendance/${concurrentShift._id}/end`, other)).statusCode, 200);
       }
     }
+    const group = (await call('POST','/api/campaigns',admin,{name:'December Ahmedabad',month:'2026-12',spendPaise:400000})).json();
+    assert.ok(group._id);
+    const rows = [
+      {name:'Glow Salon',email:'glow@example.com',phone:'+91 99999 11111',platform:'Instagram'},
+      {name:'Duplicate',phone:'9999911111',platform:'Facebook'},
+      {name:'Invalid',platform:'Facebook'},
+    ];
+    const batch = {campaignId:group._id,assignedTo:null,rows};
+    assert.equal((await call('POST','/api/meta-leads/import',rep,{...batch,preview:true})).statusCode,403);
+    const preview = (await call('POST','/api/meta-leads/import',admin,{...batch,preview:true})).json();
+    assert.deepEqual(preview.map((r:any)=>r.status),['Ready','Duplicate','Invalid']);
+    assert.equal((await call('GET','/api/meta-leads',admin)).json().length,0);
+    const imported = (await call('POST','/api/meta-leads/import',admin,{...batch,preview:false})).json();
+    assert.deepEqual(imported.map((r:any)=>r.status),['Imported','Duplicate','Invalid']);
+    assert.equal((await call('POST','/api/meta-leads/import',admin,{...batch,preview:false})).json()[0].status,'Duplicate');
+    const meta = (await call('GET','/api/meta-leads',admin)).json()[0];
+    assert.equal(meta.platform,'Instagram');
+    assert.equal((await call('GET','/api/meta-leads',rep)).json().length,0);
+    assert.equal((await call('POST','/api/meta-leads/assign',admin,{ids:[meta._id],assignedTo:repId})).json().updated,1);
+    assert.equal((await call('GET','/api/meta-leads',rep)).json()[0]._id,meta._id);
+    assert.equal((await call('GET','/api/campaigns',rep)).json()[0].spendPaise,undefined);
+    const demoPath='/api/meta-leads/'+meta._id+'/demos';
+    const schedule={url:'https://meet.google.com/example',when:'2026-12-04T09:30:00.000Z'};
+    assert.equal((await call('POST',demoPath,other,schedule)).statusCode,404);
+    assert.equal((await call('POST',demoPath,rep,{...schedule,url:'javascript:alert(1)'})).statusCode,400);
+    const demo=(await call('POST',demoPath,rep,schedule)).json();
+    assert.ok(demo.id);
+    assert.equal((await call('PATCH',demoPath+'/'+demo.id,rep,{status:'Completed'})).statusCode,200);
+    assert.equal((await call('POST',demoPath,rep,{...schedule,when:'2026-12-05T09:30:00.000Z'})).statusCode,200);
+    assert.equal((await call('PATCH','/api/meta-leads/'+meta._id,rep,{status:'Converted',revenuePaise:2700000,followupAt:null,followupNote:''})).statusCode,200);
+    await call('POST','/api/meta-leads/assign',admin,{ids:[meta._id],assignedTo:otherId});
+    assert.equal((await call('GET','/api/meta-leads',rep)).json().length,0);
+    const reassigned=(await call('GET','/api/meta-leads',other)).json()[0];
+    assert.equal(reassigned.revenuePaise,2700000);
+    assert.equal(reassigned.demos.length,2);
+    assert.equal(reassigned.demos[0].status,'Completed');
+    assert.equal(reassigned.demos[1].url,schedule.url);
     await db.collection('users').updateOne({ _id: repId as any }, { $set: { active: false } });
     assert.equal((await call('GET', '/api/me', rep)).statusCode, 401);
   } finally { await app.close(); await client.close(); await mongod.stop(); }
