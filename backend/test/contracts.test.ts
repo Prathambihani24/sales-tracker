@@ -7,7 +7,7 @@ test('unauthenticated access and active database role enforcement', async () => 
   const db: any = { collection: () => ({ createIndex: async () => '', findOne: async ({ _id }: any) => _id === 'active-sales' ? { _id, role: 'sales', email: 'rep@unque.me' } : null }) };
   const app = await buildApp(db, { jwtSecret: 'test-secret-with-at-least-32-characters', googleClientId: 'test-client', webOrigin: 'http://localhost:5173' });
   try {
-    for (const url of ['/api/me', '/api/team', '/api/salons', '/api/attendance', '/api/visits', '/api/follow-ups', '/api/dashboard/company']) {
+    for (const url of ['/api/me', '/api/dashboard/me', '/api/team', '/api/salons', '/api/attendance', '/api/visits', '/api/follow-ups', '/api/dashboard/company']) {
       assert.equal((await app.inject({ method: 'GET', url })).statusCode, 401, url);
     }
     const headers = { authorization: 'Bearer ' + app.jwt.sign({ sub: 'active-sales', role: 'admin' }) };
@@ -19,3 +19,4 @@ test('unauthenticated access and active database role enforcement', async () => 
     assert.equal((await app.inject({ method: 'POST', url: '/api/visits/start', headers, payload: { salonId: 'invalid' } })).statusCode, 400);
   } finally { await app.close(); }
 });
+
